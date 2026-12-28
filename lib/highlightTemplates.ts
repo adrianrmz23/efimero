@@ -64,77 +64,127 @@ function wrap(ctx: CanvasRenderingContext2D, text: string, width: number) {
   }
   return out;
 }
-function mix(hex: string, target: number, amount: number) {
-  const n = parseInt(hex.slice(1), 16);
-  return `rgb(${[n >> 16, (n >> 8) & 255, n & 255].map(c => Math.round(c + (target - c) * amount)).join(",")})`;
-}
 async function ensureSerif() {
   if (typeof document === "undefined" || !document.fonts) return;
   try { await Promise.all([...["400", "700"].map(weight => document.fonts.load(`${weight} 48px "Source Serif 4"`)), document.fonts.load("400 48px Inter")]); } catch { /* Usa la fuente de respaldo. */ }
 }
 
-function drawPen(ctx: CanvasRenderingContext2D, w: number, x: number, y: number, tip: string, body: string) {
-  const angle = -42 * Math.PI / 180;
-  // Medidas en proporción al ancho; el eje X local corre a lo largo del marcador, desde la punta.
-  const tipShape = [[0, .022], [.022, -.034], [.12, -.052], [.12, .052], [.03, .05]];
-  const parts = [
-    { from: .095, to: .2, a: .06, b: .07 },
-    { from: .197, to: .232, a: .084, b: .086 },
-    { from: .23, to: .3, a: .092, b: .112 },
-    { from: .298, to: 2.4, a: .118, b: .118 },
-  ];
-  const outline = (target: CanvasRenderingContext2D, p: typeof parts[number]) => {
-    const r = .008 * w;
-    target.beginPath();
-    target.moveTo(p.from * w + r, -p.a * w);
-    target.lineTo(p.to * w, -p.b * w);
-    target.lineTo(p.to * w, p.b * w);
-    target.lineTo(p.from * w + r, p.a * w);
-    target.quadraticCurveTo(p.from * w - r, 0, p.from * w + r, -p.a * w);
-    target.closePath();
-    target.fill();
+const PEN_ANGLE = -42 * Math.PI / 180;
+const smooth = (from: number, to: number, x: number) => { const t = Math.min(1, Math.max(0, (x - from) / (to - from))); return t * t * (3 - 2 * t); };
+const channels = (hex: string) => { const n = parseInt(hex.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
+// Ruido suave y repetible: da textura de fieltro y pequeñas irregularidades al plástico.
+function noise(x: number, y: number) {
+  const hash = (i: number, j: number) => { const v = Math.sin(i * 127.1 + j * 311.7) * 43758.5453; return v - Math.floor(v); };
+  const i = Math.floor(x), j = Math.floor(y), u = smooth(0, 1, x - i), v = smooth(0, 1, y - j);
+  return (hash(i, j) * (1 - u) + hash(i + 1, j) * u) * (1 - v) + (hash(i, j + 1) * (1 - u) + hash(i + 1, j + 1) * u) * v;
+}
+// Radio del marcador a lo largo de su eje (en proporción al ancho de la imagen).
+function penRadius(x: number) {
+  return .047 + .012 * smooth(.09, .19, x)            // boquilla cónica
+    + .015 * smooth(.186, .196, x)                    // anillo
+    - .005 * smooth(.219, .224, x) + .005 * smooth(.228, .234, x) // ranura
+    + .028 * smooth(.236, .315, x)                    // hombro
+    + .004 * smooth(.32, .9, x);                      // cuerpo
+}
+
+/** Marcatextos calculado píxel por píxel: volumen, luz, reflejos y profundidad de campo. */
+function drawPen(ctx: CanvasRenderingContext2D, w: number, x: number, y: number, tip: string, body: string, paper: string) {
+  const length = 1.12, half = .14;
+  const pen = layer(length * w, half * 2 * w);
+  const W = pen.canvas.width, H = pen.canvas.height, image = pen.ctx.createImageData(W, H), px = image.data;
+  const felt = channels(tip), plastic = channels(body), bounce = channels(paper);
+  const cos = Math.cos(PEN_ANGLE), sin = Math.sin(PEN_ANGLE);
+  const light = [-.42, -.62, .66], halfway = [-.23, -.34, .91];
+  // Mezcla sobre lo ya pintado para que los bordes salgan suavizados.
+  const put = (i: number, rgb: number[], alpha: number) => {
+    const under = px[i + 3] / 255 * (1 - alpha), total = alpha + under;
+    for (let k = 0; k < 3; k++) px[i + k] = (rgb[k] * alpha + px[i + k] * under) / total;
+    px[i + 3] = 255 * total;
   };
-  const scaled = tipShape.map(p => p.map(v => v * w));
+  for (let row = 0; row < H; row++) for (let col = 0; col < W; col++) {
+    const u = col / w - .01, v = row / w - half, i = (row * W + col) * 4;
+    // Los anillos se ven como arcos porque el cuerpo se inclina hacia la cámara.
+    let axis = u;
+    for (let k = 0; k < 3; k++) { const r = penRadius(axis); axis = u + .3 * Math.sqrt(Math.max(0, r * r - v * v)); }
+    const r = penRadius(axis), edge = (r - Math.abs(v)) * w;
+    if (u > 0 && u < .15 && (axis < .1 + 2 / w || edge < 1)) {
+      // Punta biselada de fieltro.
+      const top = u < .03 ? .012 - .044 * Math.sqrt(u / .03) : -.032 - .011 * smooth(.03, .12, u);
+      const bottom = u < .018 ? .012 + .02 * Math.sqrt(u / .018) : .032 + .011 * smooth(.018, .12, u);
+      const inside = Math.min(v - top, bottom - v) * w;
+      if (inside > 0) {
+        const t = (v - top) / (bottom - top);
+        const cut = 1 - smooth(-.004, .004, u - (.03 + .02 * t)); // cara del corte
+        const fibre = noise(u * 70, v * 620) * .6 + noise(u * 420, v * 420) * .4;
+        const wet = Math.exp(-((u / .016) ** 2)) * .2;
+        const shade = ((.98 - .6 * smooth(.25, 1, t)) * (1 - cut) + (.92 - .2 * t) * cut) * (.72 + fibre * .5) * (1 - .55 * smooth(.055, .11, u)) - wet;
+        put(i, felt.map(c => Math.min(255, Math.max(0, (c * .88 + 12) * shade + 10 * cut))), Math.min(1, inside));
+      }
+    }
+    const mouth = (axis - .1) * w;
+    if (mouth > 0 && edge > 0) {
+      const slope = (penRadius(axis + .002) - penRadius(axis - .002)) / .004;
+      const across = v / r, up = Math.sqrt(Math.max(0, 1 - across * across)), norm = Math.hypot(1, slope * .8);
+      const nx = -slope * .8 / norm, ny = across / norm, nz = up / norm;
+      const sx = nx * cos - ny * sin, sy = nx * sin + ny * cos;
+      const diffuse = Math.max(0, (sx * light[0] + sy * light[1] + nz * light[2] + .28) / 1.28);
+      const shine = Math.max(0, sx * halfway[0] + sy * halfway[1] + nz * halfway[2]);
+      const wear = noise(axis * 90, v * 60) * .6 + noise(axis * 300, v * 240) * .4;
+      const gloss = (shine ** 28 * .2 + shine ** 150 * .42) * (.75 + wear * .4);
+      const rim = (1 - nz) ** 3;
+      // Oscurecimiento en las uniones y caída de luz hacia el fondo.
+      const seam = 1 - .5 * Math.exp(-(((axis - .188) / .005) ** 2)) - .42 * Math.exp(-(((axis - .226) / .004) ** 2)) - .2 * Math.exp(-(((axis - .24) / .012) ** 2));
+      const falloff = 1 - .3 * smooth(.3, .95, axis);
+      const below = Math.max(0, sy) * .16;
+      const shade = (.2 + .82 * diffuse) * seam * falloff * (.97 + wear * .05);
+      put(i, plastic.map((c, k) => {
+        const tone = c * .9 + 18; // plástico mate, un poco menos saturado que la tinta
+        const value = tone * shade + bounce[k] * below * falloff + c * rim * .1;
+        return Math.min(255, value + (255 - value) * gloss * falloff);
+      }), Math.min(1, edge, mouth));
+    }
+  }
+  pen.ctx.putImageData(image, 0, 0);
 
-  const shadow = layer(ctx.canvas.width, ctx.canvas.height);
-  shadow.ctx.translate(x + w * .012, y + w * .035);
-  shadow.ctx.rotate(angle + .1);
-  shadow.ctx.fillStyle = "rgba(20,10,5,.6)";
-  polygon(shadow.ctx, scaled);
-  parts.forEach(p => outline(shadow.ctx, p));
-  ctx.drawImage(blur(shadow.canvas, 4), 0, 0);
+  // Profundidad de campo: nítido en la punta, desenfocado hacia el extremo cercano a la cámara.
+  const masked = (source: HTMLCanvasElement, from: string, to: string, start: number, end: number) => {
+    const part = layer(W, H);
+    part.ctx.drawImage(source, 0, 0);
+    const fade = part.ctx.createLinearGradient(start * w, 0, end * w, 0);
+    fade.addColorStop(0, from); fade.addColorStop(1, to);
+    part.ctx.globalCompositeOperation = "destination-in";
+    part.ctx.fillStyle = fade;
+    part.ctx.fillRect(0, 0, W, H);
+    return part.canvas;
+  };
+  const focus = (sharp: HTMLCanvasElement, soft: HTMLCanvasElement, start: number, end: number) => {
+    const out = layer(W, H);
+    out.ctx.globalCompositeOperation = "lighter";
+    out.ctx.drawImage(masked(sharp, "#000", "transparent", start, end), 0, 0);
+    out.ctx.drawImage(masked(soft, "transparent", "#000", start, end), 0, 0);
+    return out.canvas;
+  };
+  const result = focus(focus(pen.canvas, blur(pen.canvas, 2), .12, .3), blur(pen.canvas, 3), .3, .6);
 
+  // Sombra: definida junto a la punta y más difusa conforme el cuerpo se separa del papel.
+  const silhouette = layer(W, H);
+  silhouette.ctx.drawImage(pen.canvas, 0, 0);
+  silhouette.ctx.globalCompositeOperation = "source-in";
+  silhouette.ctx.fillStyle = "rgb(24,13,8)";
+  silhouette.ctx.fillRect(0, 0, W, H);
+  for (const [dx, dy, turn, levels, alpha] of [[.004, .008, .05, 3, .42], [.016, .03, .13, 5, .5]]) {
+    const shadow = layer(ctx.canvas.width, ctx.canvas.height);
+    shadow.ctx.translate(x + dx * w, y + dy * w);
+    shadow.ctx.rotate(PEN_ANGLE + turn);
+    shadow.ctx.drawImage(silhouette.canvas, -.01 * w, -half * w);
+    ctx.globalAlpha = alpha;
+    ctx.drawImage(blur(shadow.canvas, levels), 0, 0);
+  }
+  ctx.globalAlpha = 1;
   ctx.save();
   ctx.translate(x, y);
-  ctx.rotate(angle);
-  const tipFill = ctx.createLinearGradient(0, -.05 * w, 0, .055 * w);
-  tipFill.addColorStop(0, mix(tip, 255, .22));
-  tipFill.addColorStop(.5, tip);
-  tipFill.addColorStop(1, mix(tip, 0, .5));
-  ctx.fillStyle = tipFill;
-  polygon(ctx, scaled);
-  ctx.fillStyle = mix(tip, 255, .3);
-  ctx.globalAlpha = .45;
-  polygon(ctx, [[0, .022], [.022, -.034], [.052, -.006], [.03, .05]].map(p => p.map(v => v * w)));
-  ctx.globalAlpha = 1;
-  for (const p of parts) {
-    const r = Math.max(p.a, p.b) * w;
-    const fill = ctx.createLinearGradient(0, -r, 0, r);
-    fill.addColorStop(0, mix(body, 0, .12));
-    fill.addColorStop(.14, mix(body, 255, .3));
-    fill.addColorStop(.27, mix(body, 255, .72));
-    fill.addColorStop(.4, mix(body, 255, .2));
-    fill.addColorStop(.7, mix(body, 0, .16));
-    fill.addColorStop(1, mix(body, 0, .52));
-    ctx.fillStyle = fill;
-    outline(ctx, p);
-    // Unión entre piezas del marcador.
-    const edge = ctx.createLinearGradient(p.from * w, 0, (p.from + .016) * w, 0);
-    edge.addColorStop(0, "rgba(0,0,0,.2)");
-    edge.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.fillStyle = edge;
-    outline(ctx, p);
-  }
+  ctx.rotate(PEN_ANGLE);
+  ctx.drawImage(result, -.01 * w, -half * w);
   ctx.restore();
 }
 
@@ -299,7 +349,7 @@ export async function drawHighlight(ctx: CanvasRenderingContext2D, w: number, h:
     ctx.font = `${line.bold ? 700 : 400} ${line.size}px ${serif}`;
     write(ctx, line.text, 0, line.v);
   }
-  if (longest) drawPen(ctx, w, ...at(penU, longest.v), theme.tip, theme.body);
+  if (longest) drawPen(ctx, w, ...at(penU, longest.v), theme.tip, theme.body, theme.paper);
 
   // 6. Marca de agua tenue y grano de papel (determinista: la misma pieza siempre sale igual).
   const mark = watermark.trim();
