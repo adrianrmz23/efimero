@@ -1,5 +1,6 @@
 /** Plantillas de Efímero v1.9. Composición determinista: la IA nunca escribe el texto. */
-export type CreativeKind = "prayer" | "minimal" | "photo";
+import { drawHighlight, isHighlightKind, type HighlightKind } from "./highlightTemplates";
+export type CreativeKind = "prayer" | "minimal" | "photo" | HighlightKind;
 export type CreativeAspect = "1:1" | "4:5" | "9:16";
 export type CreativeContent = { kind:CreativeKind; title:string; body:string; saint:string; intention:string };
 export type CreativeBrand = { name:string; handle:string; avatar:string; logo:string; accent:string };
@@ -167,6 +168,8 @@ export async function drawCreative(canvas:HTMLCanvasElement,content:CreativeCont
    if(brand.logo){const logo=await imageFrom(brand.logo);crop(ctx,logo,w*.668,h*.89,w*.082,w*.052);}
    ctx.fillText(brand.name||"TU PÁGINA",w*.73,h*.918,w*.42);
    ornate(ctx,w,h);
+ }else if(isHighlightKind(content.kind)){
+   fits=await drawHighlight(ctx,w,h,content.kind,content,brand.name||"Efímero");
  }else if(content.kind==="photo"){
    fits=await drawPhoto(ctx,w,h,content,brand,assets.art);
  }else{
@@ -184,7 +187,7 @@ export function splitCreativeBatch(raw:string,kind:CreativeKind,defaults:Creativ
       return {...defaults,kind,body:chunk};
     }
     const lines=chunk.split("\n");const head=lines[0]||"";
-    if(head.includes("|")){const [title,...more]=head.split("|");return {...defaults,kind,title:title.trim()||defaults.title,body:[more.join("|").trim(),...lines.slice(1)].filter(Boolean).join("\n")};}
+    if(head.includes("|")){const [title,...more]=head.split("|");return {...defaults,kind,title:title.trim()||defaults.title,body:isHighlightKind(kind)?[more.join("|").trim(),...lines.slice(1)].join("\n").trim():[more.join("|").trim(),...lines.slice(1)].filter(Boolean).join("\n")};}
     return {...defaults,kind,body:chunk};
   });
 }

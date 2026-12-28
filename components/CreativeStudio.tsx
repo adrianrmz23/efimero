@@ -5,11 +5,14 @@ import "@fontsource/inter/400.css";
 import "@fontsource/inter/700.css";
 import "@fontsource/bebas-neue/400.css";
 import "@fontsource/poppins/400.css";
-import { AlertTriangle, CalendarClock, Check, Church, Copy, Images, Search, Download, FileArchive, FileSpreadsheet, Image as ImageIcon, Loader2, Palette, RefreshCw, ShieldCheck, Trash2, Type, Upload, WandSparkles, X } from "lucide-react";
+import "@fontsource/source-serif-4/400.css";
+import "@fontsource/source-serif-4/700.css";
+import { AlertTriangle, CalendarClock, Check, Church, Copy, Images, Search, Download, FileArchive, FileSpreadsheet, Highlighter, Image as ImageIcon, Loader2, Palette, RefreshCw, ShieldCheck, Trash2, Type, Upload, WandSparkles, X } from "lucide-react";
 import { exampleCsv, readSpreadsheet, type SheetRow } from "@/lib/spreadsheetImport";
 import { findDuplicates, type ScheduledText } from "@/lib/creativeDuplicates";
 import { supabase } from "@/lib/supabase";
 import { CREATIVE_DIMENSIONS, drawCreative, splitCreativeBatch, type CreativeAspect, type CreativeBrand, type CreativeContent, type CreativeKind, type CreativeQueueItem } from "@/lib/creativeStudio";
+import { HIGHLIGHT_TEMPLATES, isHighlightKind } from "@/lib/highlightTemplates";
 import { imagesToZip } from "@/lib/browserZip";
 import { formatPageLabel } from "@/lib/pageLabels";
 import { loadSaintArts, saveSaintArt, removeSaintArt, loadBackgrounds, saveBackground, removeBackground, type SavedBackground } from "@/lib/creativeArtStore";
@@ -90,7 +93,7 @@ export default function CreativeStudio({pages,pageId,onChoosePage,onSendToBulk,i
  function updateBrand(patch:Partial<CreativeBrand>){setBrand(cur=>({...cur,...patch}));setGenerated([])}
  useEffect(()=>{
    const name=currentPage?.name||"Tu página";let b=newBrand(name);let savedKind:CreativeKind="prayer";
-   try{const stored=pageId&&localStorage.getItem(`efimero:creative:v1.9:${pageId}`);if(stored){const data=JSON.parse(stored);if(data?.brand&&typeof data.brand==="object")b={...b,...data.brand,name:String(data.brand.name||name)};if(["prayer","minimal","photo"].includes(data?.kind))savedKind=data.kind;}}catch{/* Prefer fresh defaults for invalid local preferences. */}
+   try{const stored=pageId&&localStorage.getItem(`efimero:creative:v1.9:${pageId}`);if(stored){const data=JSON.parse(stored);if(data?.brand&&typeof data.brand==="object")b={...b,...data.brand,name:String(data.brand.name||name)};if(isHighlightKind(data?.kind)||["prayer","minimal","photo"].includes(data?.kind))savedKind=data.kind;}}catch{/* Prefer fresh defaults for invalid local preferences. */}
    setBrand(b);setKind(savedKind);setAspect(savedKind==="prayer"?"1:1":"4:5");setArt("");setArtBySaint({});setGenerated([]);setLoadedPage(pageId||"");setError("");setNotice("");
  },[pageId,currentPage?.name]);
  // Frases enviadas desde el Learning Agent: llegan como filas con la plantilla de texto minimalista.
@@ -188,6 +191,7 @@ export default function CreativeStudio({pages,pageId,onChoosePage,onSendToBulk,i
    }catch(e:any){setError(e?.message||"No se pudo revisar el contenido.")}finally{setBusy("")}
  }
  const [width,height]=CREATIVE_DIMENSIONS[aspect];
+ const titleLabel=isHighlightKind(kind)?"Referencia bíblica":"Título";
  const aspectOptions:Array<[CreativeAspect,string]>=[["1:1","Cuadrado · 1:1"],["4:5","Vertical · 4:5"],["9:16","Historia · 9:16"]];
  return <div className="studioPage">
    <div className="pageIntro"><div><span className="overline">ESTUDIO CREATIVO</span><h1>Estudio creativo</h1><p>Plantillas con la identidad fija de tu página: el texto y la marca se componen exactos y la ilustración con IA es opcional. Antes de programar, cada pieza pasa por la revisión de Meta.</p></div><span className="timezoneBadge"><Palette size={16}/> {width} × {height}</span></div>
@@ -199,19 +203,25 @@ export default function CreativeStudio({pages,pageId,onChoosePage,onSendToBulk,i
            <button type="button" className={kind==="prayer"?"studioOption active":"studioOption"} aria-pressed={kind==="prayer"} onClick={()=>{setKind("prayer");setAspect("1:1");setGenerated([])}}><span className="studioOptionIcon"><Church size={18}/></span><span className="studioOptionText"><strong>Oración de santo</strong><small>Ilustración, marco y oración</small></span></button>
            <button type="button" className={kind==="minimal"?"studioOption active":"studioOption"} aria-pressed={kind==="minimal"} onClick={()=>{setKind("minimal");setAspect("4:5");setGenerated([])}}><span className="studioOptionIcon"><Type size={18}/></span><span className="studioOptionText"><strong>Texto minimalista</strong><small>Avatar, nombre y @usuario fijos</small></span></button>
            <button type="button" className={kind==="photo"?"studioOption active":"studioOption"} aria-pressed={kind==="photo"} onClick={()=>{setKind("photo");setAspect("4:5");setGenerated([])}}><span className="studioOptionIcon"><Images size={18}/></span><span className="studioOptionText"><strong>Oración con fondo</strong><small>Foto, título grande y oración centrada</small></span></button>
+           {Object.entries(HIGHLIGHT_TEMPLATES).map(([value,template])=>isHighlightKind(value)&&(
+             <button type="button" key={value} className={kind===value?"studioOption active":"studioOption"} aria-pressed={kind===value} disabled={!!busy} onClick={()=>{setKind(value);if(!isHighlightKind(kind))setAspect("4:5");setGenerated([])}}>
+               <span className="studioOptionIcon" style={{background:template.marker,color:template.ink}}><Highlighter size={18}/></span>
+               <span className="studioOptionText"><strong>{template.name}</strong><small>{template.description}</small></span>
+             </button>
+           ))}
          </div>
          <label><span>Página de Facebook</span><select value={pageId} onChange={e=>onChoosePage(e.target.value)}><option value="">Selecciona una página</option>{pages.map(p=><option key={p.id} value={p.id}>{formatPageLabel(p)}</option>)}</select></label>
          <div className="fieldRow"><label><span>Nombre en la imagen</span><input value={brand.name} onChange={e=>updateBrand({name:e.target.value})} maxLength={80}/></label><label><span>@usuario <small>opcional</small></span><input value={brand.handle} placeholder="@tupagina" onChange={e=>updateBrand({handle:e.target.value})} maxLength={70}/></label></div>
          <div className="studioUploadRow">
-           {kind==="minimal"?<><input ref={avatarRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={e=>void pickImage(e,"avatar")}/><button className="uiBtn uiBtnSecondary" onClick={()=>avatarRef.current?.click()}><Upload size={16}/> {brand.avatar?"Cambiar avatar":"Subir avatar de la página"}</button>{brand.avatar&&<span className="studioUploadState"><Check size={14}/> Avatar cargado</span>}</>:<><input ref={logoRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={e=>void pickImage(e,"logo")}/><button className="uiBtn uiBtnSecondary" onClick={()=>logoRef.current?.click()}><Upload size={16}/> {brand.logo?"Cambiar logo":"Subir logo"}</button>{brand.logo?<span className="studioUploadState"><Check size={14}/> Logo cargado</span>:<span className="studioHint">Opcional</span>}</>}
+           {isHighlightKind(kind)?<span className="studioHint">El nombre en la imagen sale abajo como marca de agua semitransparente.</span>:kind==="minimal"?<><input ref={avatarRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={e=>void pickImage(e,"avatar")}/><button className="uiBtn uiBtnSecondary" onClick={()=>avatarRef.current?.click()}><Upload size={16}/> {brand.avatar?"Cambiar avatar":"Subir avatar de la página"}</button>{brand.avatar&&<span className="studioUploadState"><Check size={14}/> Avatar cargado</span>}</>:<><input ref={logoRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={e=>void pickImage(e,"logo")}/><button className="uiBtn uiBtnSecondary" onClick={()=>logoRef.current?.click()}><Upload size={16}/> {brand.logo?"Cambiar logo":"Subir logo"}</button>{brand.logo?<span className="studioUploadState"><Check size={14}/> Logo cargado</span>:<span className="studioHint">Opcional</span>}</>}
          </div>
        </section>
 
        <section className="studioCard">
          <div className="studioCardHead"><div><span className="studioStepLabel">Paso 2</span><h2>Contenido de la pieza</h2><p>Solo cambian estos campos entre publicaciones.</p></div></div>
          <div className="studioField"><span>Formato</span><div className="segmented studioSegmented" role="group" aria-label="Formato">{aspectOptions.map(([value,label])=><button type="button" key={value} className={aspect===value?"active":""} onClick={()=>{setAspect(value);setGenerated([])}}>{label}</button>)}</div></div>
-         {kind==="prayer"?<div className="fieldRow"><label><span>Santo o advocación</span><input value={content.saint} onChange={e=>{change({saint:e.target.value});setArt(artBySaint[saintKey(e.target.value)]||"")}}/></label><label><span>Intención</span><input value={content.intention} onChange={e=>change({intention:e.target.value})} placeholder="Por el trabajo y la bendición"/></label></div>:<label><span>Título</span><input value={content.title} onChange={e=>change({title:e.target.value})}/></label>}
-         <label><span>{kind==="minimal"?"Texto principal":"Oración"}</span><textarea value={content.body} rows={7} onChange={e=>change({body:e.target.value})}/></label>
+         {kind==="prayer"?<div className="fieldRow"><label><span>Santo o advocación</span><input value={content.saint} onChange={e=>{change({saint:e.target.value});setArt(artBySaint[saintKey(e.target.value)]||"")}}/></label><label><span>Intención</span><input value={content.intention} onChange={e=>change({intention:e.target.value})} placeholder="Por el trabajo y la bendición"/></label></div>:<label><span>{titleLabel}</span><input value={content.title} onChange={e=>change({title:e.target.value})}/></label>}
+         <label><span>{kind==="minimal"||isHighlightKind(kind)?"Texto principal":"Oración"}</span><textarea value={content.body} rows={7} onChange={e=>change({body:e.target.value})}/>{isHighlightKind(kind)&&<small>El primer párrafo sale subrayado. Deja una línea en blanco para agregar texto sin subrayar.</small>}</label>
          {kind==="photo"&&<div className="studioSubsection">
            <div className="studioSubsectionHead"><strong>Fondos de la página</strong><span>Sube fotos tuyas o libres de derechos. Se reparten entre las piezas del lote y se guardan en este navegador por página.</span></div>
            <input ref={bgRef} type="file" accept="image/jpeg,image/png,image/webp" multiple hidden onChange={e=>void addBackgrounds(e)}/>
@@ -265,7 +275,7 @@ export default function CreativeStudio({pages,pageId,onChoosePage,onSendToBulk,i
              <button type="button" className="uiIconBtn" onClick={()=>removeRow(i)} aria-label={`Quitar fila ${i+1}`}><Trash2 size={15}/></button>
            </li>})}</ol>
          </div>:<details className="studioManual"><summary>O escribe el lote a mano</summary>
-         <label><span>{kind==="prayer"?"Un bloque por pieza: Santo | Intención y oración":"Un bloque por pieza: Título | texto"}</span><textarea className="studioMono" rows={8} value={batch} onChange={e=>{setBatch(e.target.value);setGenerated([])}} placeholder={kind==="prayer"?"San Benito | Protección\nSeñor, acompáñame... Amén.\n---\nSan Judas Tadeo | Esperanza\nQue tu intercesión... Amén.":"Oración de la noche | Señor, dejo en tus manos este día...\n---\nReflexión para hoy | Hay momentos que..."}/><small>Hasta {maxBatch} imágenes por lote.</small></label>
+         <label><span>{kind==="prayer"?"Un bloque por pieza: Santo | Intención y oración":"Un bloque por pieza: "+titleLabel+" | texto"}</span><textarea className="studioMono" rows={8} value={batch} onChange={e=>{setBatch(e.target.value);setGenerated([])}} placeholder={kind==="prayer"?"San Benito | Protección\nSeñor, acompáñame... Amén.\n---\nSan Judas Tadeo | Esperanza\nQue tu intercesión... Amén.":"Oración de la noche | Señor, dejo en tus manos este día...\n---\nReflexión para hoy | Hay momentos que..."}/><small>Hasta {maxBatch} imágenes por lote.</small></label>
          </details>}
          {kind==="prayer"&&<label className="studioCheckRow"><input type="checkbox" checked={autoSaintArt} onChange={e=>setAutoSaintArt(e.target.checked)}/><div><strong>Generar con IA las ilustraciones que falten</strong><small>Una solicitud con costo por cada santo sin ilustración.</small></div></label>}
          <div className="studioCardFooter"><span className="studioHint">{draftCount} {draftCount===1?"pieza prevista":"piezas previstas"}{duplicateCount>0&&` · ${duplicateCount} ${duplicateCount===1?"repetida":"repetidas"}`}</span><div className="studioFooterActions">{staleIndexes.length>0&&<button className="uiBtn uiBtnPrimary" onClick={()=>void generateAll(staleIndexes)} disabled={!!busy}><RefreshCw size={16}/> Regenerar cambiadas ({staleIndexes.length})</button>}<button className={generated.length?"uiBtn uiBtnSecondary":"uiBtn uiBtnPrimary"} onClick={()=>void generateAll()} disabled={!!busy||!pageId||(!content.body.trim()&&!batch.trim()&&!rows.length)}>{busy==="batch"?<Loader2 size={16} className="spin"/>:<ImageIcon size={16}/>} Generar {rows.length||batch.trim()?`lote (${draftCount})`:"pieza"}</button></div></div>
