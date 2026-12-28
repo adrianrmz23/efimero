@@ -148,15 +148,17 @@ export async function drawHighlight(ctx: CanvasRenderingContext2D, w: number, h:
 
   // 1. Autoajuste del texto.
   type Line = { text: string; size: number; bold: boolean; marked: boolean; v: number; width: number };
-  let best: { lines: Line[]; blockH: number; size: number } | undefined;
+  let best: { lines: Line[]; blockH: number; size: number; orphans: number } | undefined;
   for (let size = w * .064; size >= w * .027; size -= w * .0015) {
-    // Ya cabe: se admite reducir hasta 26% más si así quedan menos renglones cortados.
+    // Ya cabe: se admite reducir hasta 26% más si así quedan menos palabras sueltas en un renglón.
     if (best && size < best.size * .74) break;
     const lines: Line[] = [];
-    let blockH = 0;
+    let blockH = 0, orphans = 0;
     const add = (text: string, fontSize: number, bold: boolean, isMarked: boolean, leading: number) => {
       ctx.font = `${bold ? 700 : 400} ${fontSize}px ${serif}`;
+      const verses = text.split("\n").map(verse => verse.trim());
       for (const line of wrap(ctx, text, textW)) {
+        if (!line.includes(" ") && !verses.includes(line)) orphans++;
         lines.push({ text: line, size: fontSize, bold, marked: isMarked, v: blockH + fontSize * leading / 2, width: ctx.measureText(line).width });
         blockH += fontSize * leading;
       }
@@ -166,8 +168,8 @@ export async function drawHighlight(ctx: CanvasRenderingContext2D, w: number, h:
     for (const paragraph of plain) { blockH += size * .5; add(paragraph, size * .84, false, false, 1.28); }
     // Una palabra más ancha que la columna también obliga a reducir.
     if (blockH <= h * .54 && lines.every(line => line.width <= textW)) {
-      if (!best) best = { lines, blockH, size };
-      else if (lines.length < best.lines.length) best = { lines, blockH, size: best.size };
+      if (!best) best = { lines, blockH, size, orphans };
+      else if (orphans < best.orphans) best = { lines, blockH, size: best.size, orphans };
     }
   }
   if (!best) return false;
