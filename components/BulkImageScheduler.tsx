@@ -1,6 +1,7 @@
 "use client";
 
 import { formatPageLabel } from "@/lib/pageLabels";
+import { updateCreativePiece, type CreativeBatchPiece } from "@/lib/creativeBatchHistory";
 import type { CreativeQueueItem } from "@/lib/creativeStudio";
 
 import { ChangeEvent, useEffect, useMemo, useRef, useState } from "react";
@@ -25,6 +26,7 @@ type BulkImageItem={
   sourceText?:string;
   caption?:string;
   originPageId?:string;
+  batchId?:string;
 };
 type CalendarItem={id:string;date:string;time:string;category:string;text:string;format:"Imagen";status:"Programado"|"Error";imageDataUrl?:string;pageId?:string;pageName?:string;metaPostId?:string;publishError?:string};
 type Props={onAddMany:(items:CalendarItem[])=>void; importedCreatives?:CreativeQueueItem[];onImported?:()=>void};
@@ -111,7 +113,7 @@ export default function BulkImageScheduler({onAddMany,importedCreatives,onImport
     setPageId(origin);
     setItems(current=>{
       const seen=new Set(current.map(x=>x.id));
-      return [...current,...importedCreatives.filter(x=>!seen.has(x.id)).map(x=>({id:x.id,fileName:x.fileName,previewUrl:x.dataUrl,dataUrl:x.dataUrl,date:"",time:"",status:"ready" as ItemStatus,sourceText:x.sourceText,caption:x.caption,originPageId:origin}))].slice(0,100);
+      return [...current,...importedCreatives.filter(x=>!seen.has(x.id)).map(x=>({id:x.id,fileName:x.fileName,previewUrl:x.dataUrl,dataUrl:x.dataUrl,date:"",time:"",status:"ready" as ItemStatus,sourceText:x.sourceText,caption:x.caption,originPageId:origin,batchId:x.batchId}))].slice(0,100);
     });
     setNotice(`${importedCreatives.length} creatividades del Estudio importadas. Revisa los horarios y confirma manualmente.`);
     onImported?.();
@@ -147,11 +149,15 @@ export default function BulkImageScheduler({onAddMany,importedCreatives,onImport
 
   function removeItem(id:string){if(busy)return;setItems(current=>current.filter(x=>x.id!==id))}
   function clearQueue(){if(busy)return;if(items.some(x=>x.status==="scheduled")&&!window.confirm("Esto solo limpiará la vista del lote. NO cancela publicaciones que Facebook ya tiene programadas. Para cancelarlas usa ‘Cola Meta’. ¿Continuar?"))return;setItems([]);setNotice("");setError("")}
-  function resetFailures(){setItems(current=>current.map(x=>x.status==="error"?{...x,status:"ready" as const,error:undefined}:x));setError("")}
+  function trackPiece(item: BulkImageItem, patch: Partial<CreativeBatchPiece>) {
+    if (!item.batchId || !item.originPageId) return;
+    try { updateCreativePiece(item.originPageId, item.batchId, item.id, patch); }
+    catch { setError("No se pudo actualizar el historial local del lote."); }
+  }
 
   async function persistScheduled(item:BulkImageItem,status:"Programado"|"Error",message:string,metaPostId?:string,publishError?:string){
-    const id=item.scheduleId||crypto.randomUUID();
-    if(supabase){await supabase.from("efimero_scheduled_posts").upsert({id,publish_at:`${item.date}T${item.time}:00`,publish_at_utc:new Date(`${item.date}T${item.time}:00`).toISOString(),text:message,category:"Bulk visual",format:"Imagen",status,page_id:pageId||null,page_name:page?.name||null,meta_post_id:metaPostId||null,compliance_data:item.sourceText?{source:"creative_studio_v1.9",embedded_text:item.sourceText,reviewed_at:new Date().toISOString()}:null,image_url:null,publish_error:publishError||null},{onConflict:"id"})}
+    const id=item.scheduleId||item.id;
+    if(supabase){const {error}=await supabase.from("efimero_scheduled_posts").upsert({id,publish_at:`${item.date}T${item.time}:00`,publish_at_utc:new Date(`${item.date}T${item.time}:00`).toISOString(),text:message,category:"Bulk visual",format:"Imagen",status,page_id:pageId||null,page_name:page?.name||null,meta_post_id:metaPostId||null,compliance_data:item.sourceText?{source:"creative_studio_v1.9",embedded_text:item.sourceText,reviewed_at:new Date().toISOString()}:null,image_url:null,publish_error:publishError||null},{onConflict:"id"});if(error)throw error}
     return id;
   }
 
@@ -187,11 +193,16 @@ export default function BulkImageScheduler({onAddMany,importedCreatives,onImport
         const scheduledAt=new Date(`${latest.date}T${latest.time}:00`).toISOString();
         const r=await fetch("/api/meta/publish",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pageId,message:(latest.caption?.trim()||caption.trim()),imageDataUrl:latest.dataUrl,scheduledAt,publishNow:false})});
         const d=await r.json();if(!r.ok)throw new Error(d.error||"Meta rechazó la programación.");
-        const scheduleId=await persistScheduled(latest,"Programado",(latest.caption?.trim()||caption.trim()),d.id||undefined);
+        const scheduleId = latest.scheduleId || latest.id;
+        trackPiece(latest, { state: "Programada", metaId: d.id || undefined, error: undefined });
+        await persistScheduled(latest,"Programado",(latest.caption?.trim()||caption.trim()),d.id||undefined).catch(()=>setError("Facebook programó una imagen cuyo registro no se pudo sincronizar."));
         setItems(current=>current.map(x=>x.id===target.id?{...x,status:"scheduled",metaPostId:d.id||undefined,scheduleId,error:undefined}:x));
         calendarItems.push({id:scheduleId,date:latest.date,time:latest.time,category:"Bulk visual",text:(latest.caption?.trim()||caption.trim()),format:"Imagen",status:"Programado",pageId,pageName:page?.name,metaPostId:d.id||undefined});ok++;
       }catch(err:any){
-        const message=err?.message||"No se pudo programar.";const scheduleId=await persistScheduled(latest,"Error",(latest.caption?.trim()||caption.trim()),undefined,message).catch(()=>latest.scheduleId||crypto.randomUUID());
+        const message=err?.message||"No se pudo programar.";
+        const scheduleId=await persistScheduled(latest,"Error",(latest.caption?.trim()||caption.trim()),undefined,message).catch(()=>latest.scheduleId||latest.id);
+        trackPiece(latest, { state: "Error", error: message });
+        calendarItems.push({id:scheduleId,date:latest.date,time:latest.time,category:"Bulk visual",text:latest.caption?.trim()||caption.trim(),format:"Imagen",status:"Error",pageId,pageName:page?.name,publishError:message});
         setItems(current=>current.map(x=>x.id===target.id?{...x,status:"error",error:message,scheduleId}:x));failed++;
       }
       await new Promise(resolve=>setTimeout(resolve,250));
@@ -228,7 +239,7 @@ export default function BulkImageScheduler({onAddMany,importedCreatives,onImport
       <div className="actionBarSummary">{slots[0]?<><span><small>Primera</small><strong>{prettyDateTime(slots[0].date,slots[0].time)}</strong></span><ArrowRight size={14}/><span><small>Última</small><strong>{prettyDateTime(slots[slots.length-1].date,slots[slots.length-1].time)}</strong></span></>:<span><small>Plan</small><strong>Calculando horarios…</strong></span>}</div>
       {(notice||error)&&<div className={error?"actionBarNotice error":"actionBarNotice"}>{error||notice}</div>}
       <div className="actionBarButtons">
-        {failedCount>0&&<button className="uiBtn uiBtnSecondary" disabled={busy} onClick={()=>{resetFailures();setTimeout(()=>void scheduleAll(true),0)}}><RefreshCw size={16}/> Reintentar fallidas</button>}
+        {failedCount>0&&<button className="uiBtn uiBtnSecondary" disabled={busy} onClick={()=>void scheduleAll(true)}><RefreshCw size={16}/> Reintentar fallidas</button>}
         {scheduledCount===items.length&&<button className="uiBtn uiBtnSecondary" disabled={busy} onClick={clearQueue}><RotateCcw size={16}/> Otro lote</button>}
         <button className="uiBtn uiBtnPrimary" disabled={busy||reading||!items.length||invalidWindow||scheduledCount===items.length} onClick={()=>void scheduleAll(false)}>{busy?<Loader2 className="spin" size={16}/>:<CalendarClock size={16}/>} {busy?"Programando…":`Programar ${pendingCount}`}</button>
       </div>

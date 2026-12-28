@@ -4,7 +4,7 @@ import { exchangeYoutubeCode, saveYoutubeConnection, youtubeGet, youtubeRedirect
 
 function back(request: NextRequest, status: string, detail?: string) {
   const url = new URL("/", request.url);
-  url.searchParams.set("section", "reelStudio");
+  url.searchParams.set("section", "youtube");
   url.searchParams.set("youtube", status);
   if (detail) url.searchParams.set("detail", detail.slice(0, 180));
   return url;

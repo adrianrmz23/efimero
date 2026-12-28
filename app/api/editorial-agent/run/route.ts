@@ -1,3 +1,4 @@
+import { ciApiKey, ciStructured, ciTextModel } from "@/lib/cheaperInference";
 import { NextRequest, NextResponse } from "next/server";
 import { getServerUser } from "@/lib/serverAuth";
 import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
@@ -49,11 +50,11 @@ export async function POST(request:NextRequest){
     }
     if(!slots.length)return NextResponse.json({ok:true,pageId,pageName,items:[],message:"El calendario ya cubre el horizonte seleccionado."});
     const fatigue=fatigueQ.data?.snapshot||{};const learning=learningQ.data?.profile||{};const examples=datasetQ.data||[];
-    const key=process.env.OPENAI_API_KEY;let generated:any[]=[];
+    const key=ciApiKey();let generated:any[]=[];
     if(key){
       const prompt=`Eres el agente editorial autónomo de Efímero. Debes proponer y redactar ${slots.length} textos NUEVOS para Facebook, uno por cada hueco de calendario.\nPágina: ${pageName}. Objetivo: ${objective}.\nHuecos exactos: ${slots.map((s,i)=>`${i+1}) ${s.date} ${s.time}`).join(" | ")}\nAprendizaje activo: ${JSON.stringify(learning).slice(0,4500)}\nFatiga reciente: ${JSON.stringify(fatigue).slice(0,2500)}\nMejores históricos del dataset:\n${examples.slice(0,12).map((x:any,i:number)=>`${i+1}. [${x.category}] ${x.text} | hook ${x.hook||"—"} | score ${x.performance_score||0}`).join("\n")}\n\nReglas: prioriza huecos y variedad de categorías; evita repetir hooks, metáforas o frases del histórico; no uses CTA para comentar, compartir, reaccionar, etiquetar o seguir; no engagement bait ni clickbait. Una pregunta orgánica es válida. El campo reason debe explicar brevemente POR QUÉ ese texto cubre una necesidad editorial, sin afirmar que será viral. Devuelve JSON.`;
-      const response=await fetch("https://api.openai.com/v1/responses",{method:"POST",headers:{Authorization:`Bearer ${key}`,"Content-Type":"application/json"},body:JSON.stringify({model:process.env.OPENAI_MODEL||"gpt-5-mini",input:prompt,text:{format:{type:"json_schema",name:"efimero_agent_plan",schema:{type:"object",additionalProperties:false,properties:{items:{type:"array",minItems:1,maxItems:8,items:{type:"object",additionalProperties:false,properties:{index:{type:"integer"},category:{type:"string"},text:{type:"string"},reason:{type:"string"}},required:["index","category","text","reason"]}}},required:["items"]}}}})});
-      if(response.ok){const data=await response.json();const output=data.output_text||data.output?.flatMap((o:any)=>o.content||[]).find((c:any)=>c.type==="output_text")?.text;try{generated=JSON.parse(output||"{}").items||[]}catch{}}
+      const response=await ciStructured(ciTextModel(), prompt, {type:"object",additionalProperties:false,properties:{items:{type:"array",minItems:1,maxItems:8,items:{type:"object",additionalProperties:false,properties:{index:{type:"integer"},category:{type:"string"},text:{type:"string"},reason:{type:"string"}},required:["index","category","text","reason"]}}},required:["items"]});
+      if(response.ok){const data=await response.json();const output=data?.choices?.[0]?.message?.content;try{generated=JSON.parse(output||"{}").items||[]}catch{}}
     }
     if(!generated.length)generated=slots.map((_,i)=>({index:i+1,category:categoryFallback[i%categoryFallback.length],text:textFallback[i%textFallback.length],reason:"Cubre un hueco del calendario con una línea editorial distinta a la pieza anterior."}));
     const items:any[]=[];

@@ -1,8 +1,9 @@
+import { ciApiKey, ciStructured, ciTextModel } from "@/lib/cheaperInference";
 import { NextRequest, NextResponse } from "next/server";
 
 export async function POST(request: NextRequest) {
   const body = await request.json().catch(() => ({}));
-  const apiKey = process.env.OPENAI_API_KEY;
+  const apiKey = ciApiKey();
   const examples = Array.isArray(body.examples) ? body.examples.slice(0, 60) : [];
   const baseProfile = body.baseProfile && typeof body.baseProfile === "object" ? body.baseProfile : {};
 
@@ -10,7 +11,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ source: "local", profile: null });
   }
 
-  const model = process.env.OPENAI_MODEL || "gpt-5-mini";
+  const model = ciTextModel();
   const sample = examples.map((x: any, i: number) => `${i + 1}. [${String(x.category || "General")}] ${String(x.text || "")}`).join("\n");
   const prompt = `Analiza la voz editorial de Efímero a partir de publicaciones reales. No evalúes si el contenido es bueno o malo. Describe patrones observables y crea instrucciones útiles para producir contenido nuevo sin copiar frases.
 
@@ -22,17 +23,7 @@ ${sample}
 
 Devuelve un perfil editorial conciso. Los porcentajes de tone deben ser números entre 0 y 1. Mantén reglas prácticas, específicas y en español.`;
 
-  const response = await fetch("https://api.openai.com/v1/responses", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      model,
-      input: prompt,
-      text: {
-        format: {
-          type: "json_schema",
-          name: "efimero_editorial_profile",
-          schema: {
+  const response = await ciStructured(model, prompt, {
             type: "object",
             additionalProperties: false,
             properties: {
@@ -53,17 +44,13 @@ Devuelve un perfil editorial conciso. Los porcentajes de tone deben ser números
               },
             },
             required: ["summary", "generationInstruction", "rules", "avoid", "tone"],
-          },
-        },
-      },
-    }),
-  });
+          });
 
   if (!response.ok) return NextResponse.json({ source: "local", profile: null });
   const data = await response.json();
-  const outputText = data.output_text || data.output?.flatMap((o: any) => o.content || []).find((c: any) => c.type === "output_text")?.text;
+  const outputText = data?.choices?.[0]?.message?.content;
   try {
-    return NextResponse.json({ source: "openai", profile: JSON.parse(outputText || "null") });
+    return NextResponse.json({ source: "cheaperinference", profile: JSON.parse(outputText || "null") });
   } catch {
     return NextResponse.json({ source: "local", profile: null });
   }

@@ -24,16 +24,6 @@ async function cheaperInference(prompt:string,count:number){
   return {source:"cheaperinference",model,items};
 }
 
-async function openAI(prompt:string,count:number){
-  const apiKey=process.env.OPENAI_API_KEY;if(!apiKey)return null;
-  const model=process.env.OPENAI_MODEL||"gpt-5.6-luna";
-  const response=await fetch("https://api.openai.com/v1/responses",{method:"POST",headers:{Authorization:`Bearer ${apiKey}`,"Content-Type":"application/json"},body:JSON.stringify({model,input:prompt,text:{format:{type:"json_schema",name:"inspiration_variations",schema:{type:"object",additionalProperties:false,properties:{items:{type:"array",minItems:1,maxItems:12,items:{type:"object",additionalProperties:false,properties:{text:{type:"string"},category:{type:"string"},patternKept:{type:"string"},changed:{type:"string"}},required:["text","category","patternKept","changed"]}}},required:["items"]}}}})});
-  if(!response.ok){const detail=await response.text();throw new Error(`OpenAI respondió ${response.status}: ${detail.slice(0,320)}`)}
-  const data=await response.json();const output=data.output_text||data.output?.flatMap((o:any)=>o.content||[]).find((c:any)=>c.type==="output_text")?.text;const parsed=extractJson(output||"");
-  const items=(Array.isArray(parsed?.items)?parsed.items:[]).slice(0,count).map((x:any)=>({text:String(x?.text||"").trim(),category:String(x?.category||"General"),patternKept:String(x?.patternKept||""),changed:String(x?.changed||"")})).filter((x:Variation)=>x.text);
-  if(!items.length)throw new Error("OpenAI respondió, pero no devolvió variaciones utilizables.");
-  return {source:"openai",model,items};
-}
 
 export async function POST(request:NextRequest){
   const body=await request.json().catch(()=>({}));
@@ -46,7 +36,6 @@ export async function POST(request:NextRequest){
   const prompt=`Crea ${count} textos NUEVOS para Facebook a partir de un patrón externo, nunca como paráfrasis.\n\nREFERENCIA EXTERNA:\n${sourceText}\nCategoría: ${String(reference.category||"Otros")}\nTono: ${String(reference.tone||"")}\nHook/patrón de apertura: ${String(reference.hook||"")}\nEstructura: ${String(reference.structure||"")}\nTema: ${String(reference.theme||"")}\nMecanismo: ${String(reference.mechanism||"")}\n\nMODO: ${modeInstruction}\n\nREGLAS OBLIGATORIAS:\n- No copies frases distintivas, metáforas, secuencias de palabras ni remates de la referencia.\n- Cada salida debe ser sustancialmente distinta de la referencia y de las demás salidas.\n- Español natural de México.\n- No uses llamadas directas a comentar, compartir, reaccionar, dar like, etiquetar o seguir.\n- No engagement bait, clickbait ni incentivos artificiales.\n- Una pregunta natural sí puede existir si funciona como contenido por sí misma.\n- No afirmes que un texto será viral.\n\nDevuelve SOLO JSON válido con esta forma exacta:\n{"items":[{"text":"...","category":"...","patternKept":"...","changed":"..."}]}`;
   const providerErrors:string[]=[];let generated:any=null;
   try{generated=await cheaperInference(prompt,count)}catch(error:any){providerErrors.push(error?.message||"Falló Cheaper Inference.")}
-  if(!generated?.items?.length){try{generated=await openAI(prompt,count)}catch(error:any){providerErrors.push(error?.message||"Falló OpenAI.")}}
   if(!generated?.items?.length)return NextResponse.json({error:"No hay un proveedor de IA disponible para generar variaciones.",details:providerErrors.slice(0,3)},{status:502});
 
   let items=(generated.items as Variation[]).slice(0,count);

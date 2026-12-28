@@ -82,7 +82,7 @@ Ejecuta nuevamente `supabase/schema.sql`. Se agregan:
 - `match_efimero_learning_patterns()`
 - `match_efimero_learning_documents()`
 
-No se requieren variables nuevas. Utiliza las ya configuradas para Bright Data, OpenAI, embeddings y Supabase service role.
+No se requieren variables nuevas. Utiliza las ya configuradas para Bright Data, Cheaper Inference, embeddings y Supabase service role.
 
 Lee `LEARNING_AGENT_SETUP.md` para la prueba recomendada.
 
@@ -107,7 +107,7 @@ Vuelve a ejecutar `supabase/schema.sql` para crear:
 - `efimero_inspiration_watchlist`
 - `efimero_inspiration_runs`
 
-No se requieren nuevas variables de entorno. Para analizar screenshots sigue siendo necesaria `OPENAI_API_KEY` / `OPENAI_VISION_MODEL`.
+No se requieren nuevas variables de entorno. Para analizar screenshots sigue siendo necesaria `CHEAPERINFERENCE_API_KEY`.
 
 ### Flujo
 
@@ -130,7 +130,7 @@ Biblioteca
 - **25 · Agente editorial autónomo:** detecta huecos reales del calendario, consulta fatiga, aprendizaje y dataset, redacta propuestas, calcula score y aplica Compliance. No publica directamente: las piezas PASS pasan a Bandeja.
 - **26 · Scoring explicable:** desglosa Compliance, novedad, alineación histórica, señal histórica, longitud y anti-fatiga. El score es compatibilidad editorial, **no** predicción de viralidad.
 - **27 · Reporte semanal:** resume datos observados de los últimos 7 días, experimentos, riesgos y siguientes pruebas. Se guarda en Supabase y puede generarse manualmente o desde `/api/cron/weekly-report`.
-- **28 · QA + UX final:** auditoría de login, Supabase, Meta OAuth, tokens, OpenAI, CRON, dataset, Compliance, duplicados, jobs fallidos, páginas legales y deuda de configuración. También añade mejoras globales de foco, loading y `prefers-reduced-motion`.
+- **28 · QA + UX final:** auditoría de login, Supabase, Meta OAuth, tokens, Cheaper Inference, CRON, dataset, Compliance, duplicados, jobs fallidos, páginas legales y deuda de configuración. También añade mejoras globales de foco, loading y `prefers-reduced-motion`.
 
 ### Flujo V1
 
@@ -159,7 +159,7 @@ Esta entrega cierra el primer ciclo operativo de Efímero: **generar → revisar
 ## Bloque 9 — Publicación + Compliance Meta
 
 - Nuevo agente/revisor obligatorio de Compliance Meta.
-- Revisión local + IA cuando existe `OPENAI_API_KEY`.
+- Revisión local + IA cuando existe `CHEAPERINFERENCE_API_KEY`.
 - Detecta y bloquea CTA/engagement bait como pedir likes, comentarios, compartidos, etiquetas, follows o reacciones.
 - Revisa clickbait, incentivos artificiales y señales de spam.
 - Puede proponer una corrección conservando el sentido del copy.
@@ -196,7 +196,7 @@ Esta entrega cierra el primer ciclo operativo de Efímero: **generar → revisar
 
 - Plantillas locales para creatividad 1:1, 4:5 y 9:16.
 - Texto exacto renderizado en Canvas para evitar errores tipográficos de la IA.
-- Fondos opcionales generados con OpenAI Images.
+- Fondos opcionales generados con Cheaper Inference.
 - El fondo IA no contiene texto; el copy se sobrepone localmente.
 - Exportación PNG.
 - Revisión Compliance obligatoria antes de mandar la creatividad al calendario.
@@ -209,7 +209,7 @@ Texto generado
     ↓
 Reglas locales estrictas
     ↓
-Revisor IA (si OPENAI_API_KEY existe)
+Revisor IA (si CHEAPERINFERENCE_API_KEY existe)
     ↓
 PASS / REVIEW / BLOCK
     ↓
@@ -228,10 +228,6 @@ Reglas centrales: no engagement bait, no CTA directo para interacción, no click
 NEXT_PUBLIC_SUPABASE_URL=
 NEXT_PUBLIC_SUPABASE_ANON_KEY=
 
-OPENAI_API_KEY=
-OPENAI_MODEL=gpt-5-mini
-OPENAI_VISION_MODEL=gpt-5-mini
-OPENAI_IMAGE_MODEL=gpt-image-2.5-flare
 
 META_APP_ID=
 META_APP_SECRET=
@@ -295,7 +291,7 @@ Esta entrega mantiene el foco en texto y añade cuatro módulos operativos:
 - **17 · Bandeja editorial:** revisión centralizada, Compliance y aprobación antes de calendario/publicación.
 - **18 · Fatiga:** detecta saturación de categorías, hooks recurrentes y duplicados exactos.
 - **19 · Compliance:** centro visible para probar textos, revalidar alertas y consultar auditoría reciente.
-- **20 · Operaciones:** salud de sesión, Supabase, OpenAI, Meta OAuth y preparación de la cola.
+- **20 · Operaciones:** salud de sesión, Supabase, Cheaper Inference, Meta OAuth y preparación de la cola.
 
 También se rediseñaron las acciones del conector Meta para eliminar botones nativos del navegador y mantener la misma interfaz de Efímero.
 
@@ -311,7 +307,6 @@ Después de actualizar, ejecuta `supabase/schema.sql` de nuevo para crear `efime
 ### Variables nuevas
 ```env
 CRON_SECRET=
-OPENAI_EMBEDDING_MODEL=text-embedding-3-small
 ```
 
 ### Páginas legales públicas

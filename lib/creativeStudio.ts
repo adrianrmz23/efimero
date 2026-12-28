@@ -1,11 +1,21 @@
 /** Plantillas de Efímero v1.9. Composición determinista: la IA nunca escribe el texto. */
 import { drawHighlight, isHighlightKind, type HighlightKind } from "./highlightTemplates";
-export type CreativeKind = "prayer" | "minimal" | "photo" | HighlightKind;
+export const EDITORIAL_TEMPLATES = {
+  quote: { name: "Cita destacada", description: "Texto centrado en una tarjeta cálida", background: "#f8f1e7", ink: "#30231d", align: "center" },
+  note: { name: "Nota editorial", description: "Título fuerte y texto alineado a la izquierda", background: "#f1f4e9", ink: "#1e3328", align: "left" },
+  frame: { name: "Marco elegante", description: "Doble marco y tipografía clásica", background: "#161c2d", ink: "#fcf3db", align: "center" },
+  verse: { name: "Versículo", description: "Tarjeta clara con espacio para la referencia", background: "#e6eef6", ink: "#24384d", align: "left" },
+} as const;
+type EditorialKind = keyof typeof EDITORIAL_TEMPLATES;
+export type CreativeKind = "prayer" | "minimal" | "photo" | EditorialKind | HighlightKind;
+export function isEditorialKind(kind: unknown): kind is EditorialKind {
+  return typeof kind === "string" && Object.hasOwn(EDITORIAL_TEMPLATES, kind);
+}
 export type CreativeAspect = "1:1" | "4:5" | "9:16";
 export type CreativeContent = { kind:CreativeKind; title:string; body:string; saint:string; intention:string };
 export type CreativeBrand = { name:string; handle:string; avatar:string; logo:string; accent:string };
 export type CreativeAsset = { art:string };
-export type CreativeQueueItem = { id:string; fileName:string; dataUrl:string; sourceText:string; pageId:string; caption:string };
+export type CreativeQueueItem = { id:string; fileName:string; dataUrl:string; sourceText:string; pageId:string; caption:string; batchId?:string };
 export const CREATIVE_DIMENSIONS:Record<CreativeAspect,[number,number]> = {"1:1":[1080,1080],"4:5":[1080,1350],"9:16":[1080,1920]};
 const fontSans='Arial, "Helvetica Neue", sans-serif';
 const fontSerif='Georgia, "Times New Roman", serif';
@@ -149,6 +159,91 @@ async function drawPhoto(ctx:CanvasRenderingContext2D,w:number,h:number,content:
   return true;
 }
 
+async function drawEditorial(
+  ctx: CanvasRenderingContext2D, w: number, h: number,
+  kind: EditorialKind, content: CreativeContent, brand: CreativeBrand,
+) {
+  await ensureInter();
+  const template = EDITORIAL_TEMPLATES[kind];
+  const accent = /^#[0-9a-f]{6}$/i.test(brand.accent) ? brand.accent : "#ae813f";
+  const pad = w * .12;
+  const width = w - 2 * pad;
+  const center = template.align === "center";
+  const x = center ? w / 2 : pad;
+  ctx.fillStyle = template.background;
+  ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = accent;
+  if (kind === "quote") {
+    ctx.font = `400 ${w * .22}px ${fontSerif}`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("“", w / 2, h * .14);
+  } else if (kind === "frame") {
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 3;
+    ctx.strokeRect(w * .045, w * .045, w * .91, h - w * .09);
+    ctx.strokeRect(w * .06, w * .06, w * .88, h - w * .12);
+  } else if (kind === "note") {
+    ctx.fillRect(0, 0, w * .025, h);
+    ctx.fillRect(pad, h * .12, w * .075, w * .008);
+  } else {
+    ctx.fillStyle = "#ffffff";
+    rounded(ctx, w * .065, h * .07, w * .87, h * .86, w * .035);
+    ctx.fill();
+    ctx.fillStyle = accent;
+    ctx.fillRect(pad, h * .13, w * .08, w * .007);
+  }
+
+  const title = content.title.trim();
+  const body = content.body.trim();
+  const verse = kind === "verse";
+  const sections = verse ? [{ value: body, heading: false }, { value: title, heading: true }]
+    : [{ value: title, heading: true }, { value: body, heading: false }];
+  const font = kind === "note" ? fontInter : fontSerif;
+  const top = h * .23;
+  const bottom = h * .76;
+  let blocks: { lines: string[]; font: string; lineHeight: number }[] = [];
+  let height = 0;
+  const gap = w * .035;
+  for (let scale = 1; scale >= .44; scale -= .035) {
+    blocks = sections.filter(section => section.value).map(section => {
+      const size = w * (section.heading ? (verse ? .038 : .067) : .055) * scale;
+      ctx.font = `${section.heading ? "700" : "400"} ${size}px ${font}`;
+      return { lines: wrapVerses(ctx, section.value, width), font: ctx.font, lineHeight: size * 1.24 };
+    });
+    height = blocks.reduce((sum, block) => sum + block.lines.length * block.lineHeight, 0)
+      + Math.max(0, blocks.length - 1) * gap;
+    if (height <= bottom - top) break;
+  }
+  if (height > bottom - top) return false;
+
+  let y = center ? top + (bottom - top - height) / 2 : top;
+  ctx.fillStyle = template.ink;
+  ctx.textAlign = template.align;
+  ctx.textBaseline = "top";
+  for (const block of blocks) {
+    ctx.font = block.font;
+    for (const line of block.lines) {
+      ctx.fillText(line, x, y, width);
+      y += block.lineHeight;
+    }
+    y += gap;
+  }
+
+  const footer = [brand.name.trim(), brand.handle.trim().replace(/^@?(.+)$/, "@$1")].filter(Boolean).join(" · ");
+  const footerY = h * .84;
+  const logoSize = w * .052;
+  if (brand.logo) {
+    const logo = await imageFrom(brand.logo);
+    crop(ctx, logo, pad, footerY - logoSize * .25, logoSize, logoSize);
+  }
+  ctx.font = `700 ${w * .027}px ${fontInter}`;
+  const logoSpace = brand.logo ? logoSize + w * .018 : 0;
+  ctx.textAlign = brand.logo ? "left" : template.align;
+  ctx.fillText(footer, brand.logo ? pad + logoSpace : x, footerY, width - logoSpace);
+  return true;
+}
+
 export async function drawCreative(canvas:HTMLCanvasElement,content:CreativeContent,brand:CreativeBrand,assets:CreativeAsset,aspect:CreativeAspect):Promise<{dataUrl:string;error?:string}>{
  const [w,h]=CREATIVE_DIMENSIONS[aspect];canvas.width=w;canvas.height=h;const ctx=canvas.getContext("2d");if(!ctx)throw new Error("No se pudo iniciar Canvas.");const isPrayer=content.kind==="prayer";
  let fits=true;
@@ -172,10 +267,12 @@ export async function drawCreative(canvas:HTMLCanvasElement,content:CreativeCont
    fits=await drawHighlight(ctx,w,h,content.kind,content,brand.name||"Efímero");
  }else if(content.kind==="photo"){
    fits=await drawPhoto(ctx,w,h,content,brand,assets.art);
+ }else if(isEditorialKind(content.kind)){
+   fits=await drawEditorial(ctx,w,h,content.kind,content,brand);
  }else{
    fits=await drawMinimal(ctx,w,h,content,brand);
  }
- if(!fits)return {dataUrl:"",error:"El texto es demasiado largo para este formato. Acorta la oración o elige una imagen más vertical."};
+ if(!fits)return {dataUrl:"",error:"El texto es demasiado largo para este formato. Acórtalo o elige una imagen más vertical."};
  return {dataUrl:canvas.toDataURL("image/jpeg",.91)};
 }
 export function splitCreativeBatch(raw:string,kind:CreativeKind,defaults:CreativeContent):CreativeContent[]{

@@ -1,3 +1,4 @@
+import { ciApiKey, ciStructured, ciTextModel } from "@/lib/cheaperInference";
 import { NextRequest, NextResponse } from "next/server";
 import { getServerUser } from "@/lib/serverAuth";
 import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
@@ -19,26 +20,16 @@ const ANALYSIS_BATCH = 20;
 const EMBEDDING_BATCH = 80;
 
 function outputText(data: any) {
-  return data?.output_text || data?.output?.flatMap((o: any) => o.content || []).find((c: any) => c.type === "output_text")?.text || "";
+  return data?.choices?.[0]?.message?.content || "";
 }
 
 async function analyzeBatch(posts: Array<{ id: string; text: string }>): Promise<LearningAnalysis[]> {
-  const apiKey = process.env.OPENAI_API_KEY;
+  const apiKey = ciApiKey();
   if (!apiKey) return posts.map(post => localLearningAnalysis(post.id, post.text));
-  const model = process.env.OPENAI_MODEL || "gpt-5-mini";
+  const model = ciTextModel();
   const prompt = `Actúas como analista editorial. Vas a recibir publicaciones públicas de Facebook de páginas externas.\n\nNO debes reescribirlas ni sugerir copias. Solo abstrae patrones editoriales.\n\nPara cada publicación devuelve:\n- category: categoría editorial general.\n- tone: tono dominante.\n- hookType: tipo de apertura, no una copia literal.\n- structure: arquitectura del copy.\n- theme: tema general.\n- mechanism: mecanismo editorial/psicológico abstracto.\n- lengthBucket: micro, corto, medio o largo.\n- keywords: máximo 6 conceptos generales.\n\nNo infieras que una publicación es viral solo por su texto. No juzgues la calidad; las métricas se calculan aparte.\n\nPUBLICACIONES:\n${posts.map((post, index) => `${index + 1}. ID=${post.id}\n${post.text.slice(0, 1200)}`).join("\n\n")}`;
   try {
-    const response = await fetch("https://api.openai.com/v1/responses", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model,
-        input: prompt,
-        text: {
-          format: {
-            type: "json_schema",
-            name: "learning_agent_analysis",
-            schema: {
+    const response = await ciStructured(model, prompt, {
               type: "object",
               additionalProperties: false,
               properties: {
@@ -63,12 +54,7 @@ async function analyzeBatch(posts: Array<{ id: string; text: string }>): Promise
                 },
               },
               required: ["items"],
-            },
-          },
-        },
-      }),
-      cache: "no-store",
-    });
+            });
     if (!response.ok) throw new Error(await response.text());
     const data = await response.json();
     const parsed = JSON.parse(outputText(data) || "{}");

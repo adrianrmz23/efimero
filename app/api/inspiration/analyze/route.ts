@@ -1,3 +1,4 @@
+import { ciApiKey, ciStructured, ciTextModel } from "@/lib/cheaperInference";
 import { NextRequest, NextResponse } from "next/server";
 
 const categories=["Frases identificables","Humor","Relaciones","Nostalgia","Preguntas","Pensamientos nocturnos","Motivación ligera","Vida cotidiana","Otros"];
@@ -18,19 +19,19 @@ export async function POST(request:NextRequest){
   const imageDataUrl=String(body.imageDataUrl||"");
   if(!text&&!imageDataUrl)return NextResponse.json({error:"Pega un texto o sube una captura."},{status:400});
   if(imageDataUrl && (!imageDataUrl.startsWith("data:image/") || imageDataUrl.length>4_000_000))return NextResponse.json({error:"La captura no es válida o es demasiado grande."},{status:400});
-  const apiKey=process.env.OPENAI_API_KEY;
-  if(!apiKey){if(!text)return NextResponse.json({error:"Se necesita OPENAI_API_KEY para leer texto desde una captura."},{status:400});return NextResponse.json({source:"local",analysis:localAnalyze(text)});}
-  const model=process.env.OPENAI_VISION_MODEL||process.env.OPENAI_MODEL||"gpt-5-mini";
-  const content:any[]=[{type:"input_text",text:`Analiza una referencia editorial externa para una página de Facebook. El objetivo NO es copiarla: debes abstraer su patrón para inspirar textos nuevos.\n\nReglas:\n- Si hay una imagen, transcribe únicamente el copy principal visible. Ignora interfaz, botones, nombre de página y marcas de agua.\n- Si también llega texto pegado, úsalo como fuente prioritaria y la imagen como contexto.\n- category debe ser una de: ${categories.join(", ")}.\n- hook: describe o cita solo la apertura, máximo 8 palabras.\n- structure: describe la arquitectura del copy, no su contenido literal.\n- theme: tema general.\n- mechanism: mecanismo editorial/psicológico abstracto (identificación, contraste, nostalgia, pregunta fácil, remate cotidiano, etc.).\n- summary: por qué puede resultar atractivo sin afirmar que será viral.\n- No sugieras copiar frases distintivas.\n\nFuente: ${String(body.sourceName||"Referencia externa")}\nURL: ${String(body.sourceUrl||"")}\nTexto pegado: ${text||"(vacío; léelo de la captura)"}`}];
-  if(imageDataUrl)content.push({type:"input_image",image_url:imageDataUrl});
+  const apiKey=ciApiKey();
+  if(!apiKey){if(!text)return NextResponse.json({error:"Se necesita CHEAPERINFERENCE_API_KEY para leer texto desde una captura."},{status:400});return NextResponse.json({source:"local",analysis:localAnalyze(text)});}
+  const model=ciTextModel();
+  const content:any[]=[{type:"text",text:`Analiza una referencia editorial externa para una página de Facebook. El objetivo NO es copiarla: debes abstraer su patrón para inspirar textos nuevos.\n\nReglas:\n- Si hay una imagen, transcribe únicamente el copy principal visible. Ignora interfaz, botones, nombre de página y marcas de agua.\n- Si también llega texto pegado, úsalo como fuente prioritaria y la imagen como contexto.\n- category debe ser una de: ${categories.join(", ")}.\n- hook: describe o cita solo la apertura, máximo 8 palabras.\n- structure: describe la arquitectura del copy, no su contenido literal.\n- theme: tema general.\n- mechanism: mecanismo editorial/psicológico abstracto (identificación, contraste, nostalgia, pregunta fácil, remate cotidiano, etc.).\n- summary: por qué puede resultar atractivo sin afirmar que será viral.\n- No sugieras copiar frases distintivas.\n\nFuente: ${String(body.sourceName||"Referencia externa")}\nURL: ${String(body.sourceUrl||"")}\nTexto pegado: ${text||"(vacío; léelo de la captura)"}`}];
+  if(imageDataUrl)content.push({type:"image_url",image_url: { url: imageDataUrl }});
   try{
-    const response=await fetch("https://api.openai.com/v1/responses",{method:"POST",headers:{Authorization:`Bearer ${apiKey}`,"Content-Type":"application/json"},body:JSON.stringify({model,input:[{role:"user",content}],text:{format:{type:"json_schema",name:"inspiration_analysis",schema:{type:"object",additionalProperties:false,properties:{text:{type:"string"},category:{type:"string",enum:categories},tone:{type:"string"},hook:{type:"string"},structure:{type:"string"},theme:{type:"string"},mechanism:{type:"string"},summary:{type:"string"},confidence:{type:"number",minimum:0,maximum:1}},required:["text","category","tone","hook","structure","theme","mechanism","summary","confidence"]}}}})});
+    const response=await ciStructured(model, [{role:"user",content}], {type:"object",additionalProperties:false,properties:{text:{type:"string"},category:{type:"string",enum:categories},tone:{type:"string"},hook:{type:"string"},structure:{type:"string"},theme:{type:"string"},mechanism:{type:"string"},summary:{type:"string"},confidence:{type:"number",minimum:0,maximum:1}},required:["text","category","tone","hook","structure","theme","mechanism","summary","confidence"]});
     if(!response.ok)throw new Error(await response.text());
-    const data=await response.json();const output=data.output_text||data.output?.flatMap((o:any)=>o.content||[]).find((c:any)=>c.type==="output_text")?.text;
+    const data=await response.json();const output=data?.choices?.[0]?.message?.content;
     const analysis=JSON.parse(output||"{}");
     if(!String(analysis.text||"").trim()&&!text)return NextResponse.json({error:"No pude encontrar un copy legible en la captura."},{status:422});
     if(!analysis.text)analysis.text=text;
-    return NextResponse.json({source:"openai",model,analysis});
+    return NextResponse.json({source:"cheaperinference",model,analysis});
   }catch(error:any){
     if(text)return NextResponse.json({source:"local-fallback",warning:"El análisis con IA falló; usé análisis local.",analysis:localAnalyze(text)});
     return NextResponse.json({error:"No fue posible analizar la captura.",detail:error?.message||"error"},{status:502});

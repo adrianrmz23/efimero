@@ -1,7 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { kenBurns, sceneAt, totalDuration } from "@/lib/reelTimeline";
-import { isFalQueueUrl } from "@/lib/falClient";
-import { TRANSFORM_PRESETS, estimateCost, transformPrompt } from "@/lib/transformPresets";
 
 describe("sceneAt", () => {
   const durations = [3, 3, 3];
@@ -31,18 +29,5 @@ describe("kenBurns", () => {
     expect(kenBurns(0, 0).scale).toBe(1);
     expect(kenBurns(1, 0).scale).toBeCloseTo(1.12, 5);
     expect(Math.sign(kenBurns(1, 0).dx)).toBe(-Math.sign(kenBurns(1, 1).dx));
-  });
-});
-
-describe("fal helpers", () => {
-  it("only accepts fal queue URLs", () => {
-    expect(isFalQueueUrl("https://queue.fal.run/fal-ai/kling-video/requests/abc/status")).toBe(true);
-    expect(isFalQueueUrl("https://example.com/requests/abc")).toBe(false);
-    expect(isFalQueueUrl("http://queue.fal.run/x")).toBe(false);
-  });
-
-  it("estimates the cost and builds the prompt from a preset", () => {
-    expect(estimateCost(10, .112)).toBe(1.12);
-    expect(transformPrompt(TRANSFORM_PRESETS[0], "")).toMatch(/marble panels/);
   });
 });

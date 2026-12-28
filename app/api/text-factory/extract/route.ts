@@ -1,3 +1,4 @@
+import { ciApiKey, ciStructured, ciTextModel } from "@/lib/cheaperInference";
 import { NextRequest, NextResponse } from "next/server";
 
 type InputPost = {
@@ -66,51 +67,41 @@ export async function POST(request: NextRequest) {
   const posts: InputPost[] = Array.isArray(body.posts) ? body.posts.slice(0, 24) : [];
   if (!posts.length) return NextResponse.json({ error: "No llegaron publicaciones para analizar." }, { status: 400 });
 
-  const apiKey = process.env.OPENAI_API_KEY;
+  const apiKey = ciApiKey();
   if (!apiKey) {
     return NextResponse.json({
       source: "local",
-      warning: "OPENAI_API_KEY no está configurada. Solo se conservaron textos existentes.",
+      warning: "CHEAPERINFERENCE_API_KEY no está configurada. Solo se conservaron textos existentes.",
       items: localFallback(posts),
     });
   }
 
-  const model = process.env.OPENAI_VISION_MODEL || process.env.OPENAI_MODEL || "gpt-5-mini";
+  const model = ciTextModel();
   const results: ExtractedItem[] = [];
 
   for (let start = 0; start < posts.length; start += 4) {
     const batch = posts.slice(start, start + 4);
     const content: any[] = [{
-      type: "input_text",
+      type: "text",
       text: `Analiza publicaciones visuales de una página de Facebook. Para cada publicación debes leer el texto visible dentro de la imagen cuando exista y describir su patrón editorial.\n\nReglas:\n- Transcribe el texto principal de la creatividad, no botones, nombres de interfaz ni marcas de agua.\n- Si no hay texto legible, text debe ser cadena vacía y hasReadableText=false.\n- No inventes texto que no aparezca en la imagen.\n- category debe ser una de: ${categories.join(", ")}.\n- tone: etiqueta breve, por ejemplo reflexivo, humorístico, nostálgico, conversacional.\n- structure: patrón breve, por ejemplo "afirmación emocional directa", "pregunta simple", "remate de humor cotidiano".\n- hook: primeras palabras o tipo de apertura; no más de 8 palabras.\n- confidence entre 0 y 1.\n- Usa el postId exacto que te damos.`,
     }];
 
     for (const post of batch) {
       content.push({
-        type: "input_text",
+        type: "text",
         text: `\nPOST_ID: ${post.id}\nTexto del caption si existe: ${String(post.message || "(vacío)").slice(0, 600)}\nReacciones: ${Number(post.reactions || 0)} | Comentarios: ${Number(post.comments || 0)} | Compartidos: ${Number(post.shares || 0)}`,
       });
       if (post.picture) {
         try {
           const dataUrl = await imageToDataUrl(post.picture);
-          content.push({ type: "input_image", image_url: dataUrl });
+          content.push({ type: "image_url", image_url: { url: dataUrl } });
         } catch (error: any) {
-          content.push({ type: "input_text", text: `Imagen no disponible para POST_ID ${post.id}: ${error?.message || "error"}` });
+          content.push({ type: "text", text: `Imagen no disponible para POST_ID ${post.id}: ${error?.message || "error"}` });
         }
       }
     }
 
-    const response = await fetch("https://api.openai.com/v1/responses", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model,
-        input: [{ role: "user", content }],
-        text: {
-          format: {
-            type: "json_schema",
-            name: "efimero_visual_texts",
-            schema: {
+    const response = await ciStructured(model, [{ role: "user", content }], {
               type: "object",
               additionalProperties: false,
               properties: {
@@ -135,11 +126,7 @@ export async function POST(request: NextRequest) {
                 },
               },
               required: ["items"],
-            },
-          },
-        },
-      }),
-    });
+            });
 
     if (!response.ok) {
       const detail = await response.text();
@@ -147,7 +134,7 @@ export async function POST(request: NextRequest) {
     }
 
     const data = await response.json();
-    const outputText = data.output_text || data.output?.flatMap((o: any) => o.content || []).find((c: any) => c.type === "output_text")?.text;
+    const outputText = data?.choices?.[0]?.message?.content;
     try {
       const parsed = JSON.parse(outputText || "{}");
       if (Array.isArray(parsed?.items)) results.push(...parsed.items);
@@ -158,5 +145,5 @@ export async function POST(request: NextRequest) {
 
   const byId = new Map(results.map(item => [String(item.postId), item]));
   const normalized = posts.map(post => byId.get(String(post.id)) || localFallback([post])[0]);
-  return NextResponse.json({ source: "openai", model, items: normalized });
+  return NextResponse.json({ source: "cheaperinference", model, items: normalized });
 }

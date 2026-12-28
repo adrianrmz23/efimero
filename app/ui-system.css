@@ -137,7 +137,6 @@ kbd{font-family:var(--ui-font);font-size:11px;line-height:1;padding:3px 6px;bord
 .backLink{display:inline-flex;align-items:center;gap:5px;border:0;background:transparent;color:var(--ui-text-2);font-size:13px;padding:6px 8px 6px 4px;margin:0 0 18px;border-radius:var(--ui-r-sm)}
 .backLink:hover{color:var(--ui-text);background:var(--ui-hover)}
 
-.legacyNotice{border-radius:var(--ui-r-md)}
 
 /* --- Primitivas compartidas --- */
 .pageIntro{margin-bottom:28px}
@@ -197,9 +196,6 @@ label>small{color:var(--ui-text-3)!important}
 .sectionTabs button.active{background:var(--ui-surface-3);box-shadow:none}
 
 /* Aviso de datos sin página: discreto, alineado al resto */
-.legacyNotice{gap:16px;padding:10px 12px 10px 16px;margin:0 0 24px;border-radius:var(--ui-r-md);background:var(--ui-warning-soft);border:1px solid var(--ui-warning-border);color:#92400e;font-size:13px}
-.legacyNotice button{border:0;border-radius:999px;background:rgba(180,83,9,.14);color:var(--ui-warning);font-size:13px;font-weight:500;padding:8px 12px;white-space:nowrap}
-.legacyNotice button:hover{background:rgba(180,83,9,.2)}
 
 /* --- Inicio --- */
 .home{display:grid;gap:28px}

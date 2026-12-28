@@ -1,3 +1,4 @@
+import { ciApiKey, ciStructured, ciTextModel } from "@/lib/cheaperInference";
 // Lee con IA la frase escrita dentro de las imágenes de páginas externas.
 // El resultado se guarda en raw.efimero_ocr para no pagar dos veces por la misma imagen.
 export type ImageOcr = { text: string; imageUrl: string; at: string; error?: string };
@@ -34,32 +35,23 @@ async function toDataUrl(url: string) {
   return `data:${type};base64,${buffer.toString("base64")}`;
 }
 
-async function readBatch(images: Array<{ url: string; dataUrl: string }>, apiKey: string) {
-  const model = process.env.OPENAI_VISION_MODEL || process.env.OPENAI_MODEL || "gpt-5-mini";
+async function readBatch(images: Array<{ url: string; dataUrl: string }>) {
+  const model = ciTextModel();
   const prompt = `Transcribe el texto principal escrito dentro de cada imagen (${images.length} en orden). Es contenido de páginas de Facebook: frases, oraciones, reflexiones o capturas de tuits.\n- Copia la frase tal como aparece, conservando los saltos de línea.\n- Ignora nombres de usuario, @arrobas, marcas de agua, logos, botones, contadores y fechas.\n- Si la imagen no tiene una frase legible, devuelve texto vacío.`;
-  const content: any[] = [{ type: "input_text", text: prompt }];
-  images.forEach(image => content.push({ type: "input_image", image_url: image.dataUrl, detail: "low" }));
-  const response = await fetch("https://api.openai.com/v1/responses", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      model,
-      input: [{ role: "user", content }],
-      text: { format: { type: "json_schema", name: "image_text", schema: { type: "object", additionalProperties: false, properties: { items: { type: "array", items: { type: "object", additionalProperties: false, properties: { index: { type: "integer" }, text: { type: "string" } }, required: ["index", "text"] } } }, required: ["items"] } } },
-    }),
-    cache: "no-store",
-  });
-  if (!response.ok) throw new Error(`OpenAI respondió ${response.status}: ${(await response.text()).slice(0, 300)}`);
+  const content: any[] = [{ type: "text", text: prompt }];
+  images.forEach(image => content.push({ type: "image_url", image_url: { url: image.dataUrl, detail: "low" } }));
+  const response = await ciStructured(model, [{ role: "user", content }], { type: "object", additionalProperties: false, properties: { items: { type: "array", items: { type: "object", additionalProperties: false, properties: { index: { type: "integer" }, text: { type: "string" } }, required: ["index", "text"] } } }, required: ["items"] });
+  if (!response.ok) throw new Error(`Cheaper Inference respondió ${response.status}: ${(await response.text()).slice(0, 300)}`);
   const data = await response.json();
-  const output = data?.output_text || data?.output?.flatMap((o: any) => o.content || []).find((c: any) => c.type === "output_text")?.text || "{}";
+  const output = data?.choices?.[0]?.message?.content || "{}";
   const parsed = JSON.parse(output);
   const byIndex = new Map<number, string>((Array.isArray(parsed.items) ? parsed.items : []).map((x: any) => [Number(x.index), String(x.text || "").trim()]));
   return images.map((_, i) => byIndex.get(i + 1) ?? byIndex.get(i) ?? "");
 }
 
-// Devuelve un resultado por URL, en el mismo orden. Sin OPENAI_API_KEY no hace nada.
+// Devuelve un resultado por URL, en el mismo orden. Sin CHEAPERINFERENCE_API_KEY no hace nada.
 export async function readImageTexts(urls: string[]): Promise<Array<ImageOcr | null>> {
-  const apiKey = process.env.OPENAI_API_KEY;
+  const apiKey = ciApiKey();
   if (!apiKey) return urls.map(() => null);
   const at = () => new Date().toISOString();
   const results: Array<ImageOcr | null> = urls.map(() => null);
@@ -73,7 +65,7 @@ export async function readImageTexts(urls: string[]): Promise<Array<ImageOcr | n
     ready.sort((a, b) => a.index - b.index);
     if (!ready.length) continue;
     try {
-      const texts = await readBatch(ready, apiKey);
+      const texts = await readBatch(ready);
       ready.forEach((item, k) => { results[item.index] = { text: texts[k] || "", imageUrl: item.url, at: at() }; });
     } catch (error) {
       // Un fallo de la IA no se guarda: se reintentará en la siguiente sincronización.
@@ -85,7 +77,7 @@ export async function readImageTexts(urls: string[]): Promise<Array<ImageOcr | n
 
 // Lee las imágenes de posts ya guardados que aún no tienen frase leída.
 export async function backfillImageTexts(db: any, ownerUserId: string, watchlistIds: string[], limit: number) {
-  if (!process.env.OPENAI_API_KEY || !watchlistIds.length) return 0;
+  if (!ciApiKey() || !watchlistIds.length) return 0;
   const { data, error } = await db
     .from("efimero_inspiration_posts")
     .select("id,raw")

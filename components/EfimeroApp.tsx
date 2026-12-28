@@ -25,7 +25,7 @@ import WeeklyReport from "@/components/WeeklyReport";
 import InspirationRadar from "@/components/InspirationRadar";
 import LearningAgent from "@/components/LearningAgent";
 import AdsManager from "@/components/AdsManager";
-import ReelStudio from "@/components/ReelStudio";
+import YoutubePublisher from "@/components/YoutubePublisher";
 import BatchGenerator from "@/components/BatchGenerator";
 import ControlCenter from "@/components/ControlCenter";
 import SystemHealth from "@/components/SystemHealth";
@@ -48,10 +48,10 @@ import { CategoriesView, ProfileView } from "@/components/EditorialViews";
 import CommandPalette from "@/components/CommandPalette";
 import { navGroups, sectionForTab, settingsSection, type NavSection } from "@/lib/navigation";
 import LogoutButton from "@/components/auth/LogoutButton";
-import { useConfirm, useToast } from "@/components/ui/DialogProvider";
+import { useToast } from "@/components/ui/DialogProvider";
 import { PagesProvider, usePages } from "@/lib/pagesContext";
 
-type Tab = "home" | "health" | "niches" | "creativeStudio" | "creator" | "publisher" | "bulkTexts" | "bulkImages" | "metaQueue" | "reels" | "calendar" | "library" | "categories" | "profile" | "factory" | "learning" | "experiments" | "executive" | "meta" | "analytics" | "queue" | "compliance" | "scheduler" | "loop" | "dataset" | "weekly" | "radar" | "learningAgent" | "ads" | "reelStudio" | "batch" | "control";
+type Tab = "home" | "health" | "niches" | "creativeStudio" | "creator" | "publisher" | "bulkTexts" | "bulkImages" | "metaQueue" | "reels" | "calendar" | "library" | "categories" | "profile" | "factory" | "learning" | "experiments" | "executive" | "meta" | "analytics" | "queue" | "compliance" | "scheduler" | "loop" | "dataset" | "weekly" | "radar" | "learningAgent" | "ads" | "youtube" | "batch" | "control";
 type ScheduleItem = { id:string; date:string; time:string; category:string; text:string; format:"Texto"|"Imagen"; status:"Borrador"|"Revisión"|"Aprobado"|"Programado"|"Publicado"|"Error"; similarity?:number; imageDataUrl?:string; imageUrl?:string; pageId?:string; pageName?:string; metaPostId?:string; compliance?:any; publishError?:string; autopilot?:boolean };
 type CalendarSnapshot = { id:string; createdAt:string; days:number; posts:number; startDate:string; pageId?:string };
 type SyncState = "local"|"loading"|"synced"|"error";
@@ -67,8 +67,9 @@ function EfimeroShell(){
   const [publisherPrefill,setPublisherPrefill]=useState<{text:string;category:string;nonce:number}|null>(null);
   useEffect(()=>{
     const section=new URLSearchParams(window.location.search).get("section") as Tab|null;
-    const allowed:Tab[]=["home","health","niches","creativeStudio","creator","publisher","bulkTexts","bulkImages","metaQueue","reels","calendar","library","categories","profile","factory","learning","experiments","executive","meta","analytics","queue","compliance","scheduler","loop","dataset","weekly","radar","learningAgent","ads","reelStudio","batch","control"];
-    if(section&&allowed.includes(section))setTab(section);
+    const allowed:Tab[]=["home","health","niches","creativeStudio","creator","publisher","bulkTexts","bulkImages","metaQueue","reels","calendar","library","categories","profile","factory","learning","experiments","executive","meta","analytics","queue","compliance","scheduler","loop","dataset","weekly","radar","learningAgent","ads","youtube","batch","control"];
+    if (String(section) === "reelStudio") setTab("reels");
+    else if(section&&allowed.includes(section))setTab(section);
   },[]);
   // Refleja la sección en la URL para poder recargar o compartir el enlace.
   useEffect(()=>{
@@ -85,7 +86,7 @@ function EfimeroShell(){
   const [sidebarCollapsed,setSidebarCollapsed]=useState(false);
   // Páginas y página activa vienen del contexto compartido.
   const {pages:workspacePages,activePageId:workspacePageId,setActivePage}=usePages();
-  const confirm=useConfirm();const toast=useToast();
+  const toast=useToast();
   const [categories,setCategories]=useState<Category[]>(initialCategories);
   const [selectedCategories,setSelectedCategories]=useState(initialCategories.map(x=>x.name));
   const [allSchedule,setAllSchedule]=useState<ScheduleItem[]>([]);
@@ -276,21 +277,6 @@ function EfimeroShell(){
 
   const syncLabel=syncState==="synced"?"Supabase sincronizado":syncState==="loading"?"Conectando…":syncState==="error"?"Supabase con error":"Modo local";
   const workspacePage=workspacePages.find(p=>p.id===workspacePageId);
-  const unassignedLibraryCount=allLibrary.filter(p=>!p.pageId&&!p.sourcePageId).length;
-  const unassignedScheduleCount=allSchedule.filter(p=>!p.pageId).length;
-  async function assignLegacyToPage(){
-    if(!workspacePageId||(!unassignedLibraryCount&&!unassignedScheduleCount))return;
-    if(!await confirm({title:`Asignar a ${workspacePage?.name||"esta página"}`,description:`${unassignedLibraryCount} textos y ${unassignedScheduleCount} publicaciones sin página pasarán a ${workspacePage?.name||"esta página"}. No se publica nada.`,confirmLabel:"Asignar"}))return;
-    if(supabase){
-      const [{error:a},{error:b}]=await Promise.all([
-        supabase.from("efimero_content_library").update({page_id:workspacePageId}).is("page_id",null).is("source_page_id",null),
-        supabase.from("efimero_scheduled_posts").update({page_id:workspacePageId,page_name:workspacePage?.name||null}).is("page_id",null),
-      ]);
-      if(a||b){toast(`No se pudieron asignar los datos en Supabase: ${a?.message||b?.message}`,"error");return;}
-    }
-    setAllLibrary(all=>all.map(x=>!x.pageId&&!x.sourcePageId?{...x,pageId:workspacePageId}:x));
-    setAllSchedule(all=>all.map(x=>!x.pageId?{...x,pageId:workspacePageId,pageName:workspacePage?.name}:x));
-  }
   async function changeWorkspacePage(value:string){await setActivePage(value)}
   const activeSection=sectionForTab(tab);
   function goToSection(section:NavSection){setTab(section.tabs[0].tab as Tab);setMobileNav(false)}
@@ -321,11 +307,10 @@ function EfimeroShell(){
           <div className="channelListLabel">Canales</div>
           {workspacePages.length?workspacePages.map(page=>{
             const active=page.id===workspacePageId;
-            const initial=(page.name||"?").trim().charAt(0).toUpperCase();
             const metric=typeof page.followers_count==="number"?`${new Intl.NumberFormat("es-MX").format(page.followers_count)} seguidores`
               :typeof page.fan_count==="number"?`${new Intl.NumberFormat("es-MX").format(page.fan_count)} Me gusta`:"Página de Facebook";
             return <button key={page.id} type="button" className={active?"channelItem active":"channelItem"} onClick={()=>void changeWorkspacePage(page.id)} title={formatPageLabel(page)}>
-              {page.picture?<img src={page.picture} alt=""/>:<span className="channelAvatar">{initial}</span>}
+              <ChannelAvatar key={page.picture} name={page.name} picture={page.picture}/>
               <span className="channelMeta"><strong>{page.name}</strong><small>{metric}</small></span>
             </button>;
           }):<div className="channelEmpty">Conecta Facebook para ver tus páginas.<button type="button" onClick={()=>{goToSection(settingsSection);setTab("meta")}}>Ir a Meta</button></div>}
@@ -351,14 +336,13 @@ function EfimeroShell(){
     <CommandPalette open={paletteOpen} onClose={()=>setPaletteOpen(false)} onNavigate={next=>{setTab(next as Tab);setMobileNav(false)}}/>
 
     <main className={`content contentWithSidebar ${tab==="calendar"?"calendarWide":""}`}>
-      {!!workspacePageId&&(unassignedLibraryCount>0||unassignedScheduleCount>0)&&<div className="legacyNotice"><span>Hay {unassignedLibraryCount} textos y {unassignedScheduleCount} entradas de calendario anteriores sin página asignada. No se mezclan con las páginas nuevas.</span><button onClick={()=>void assignLegacyToPage()}>Asignar a {workspacePage?.name}</button></div>}
       {activeSection.tabs.length>1&&<div className="sectionTabs" role="tablist" aria-label={activeSection.label}>
         {activeSection.tabs.map(t=><button key={t.tab} role="tab" aria-selected={tab===t.tab} className={tab===t.tab?"active":""} onClick={()=>setTab(t.tab as Tab)}>{t.label}</button>)}
       </div>}
       {activeSection.id===settingsSection.id&&tab!=="control"&&<button className="backLink" onClick={()=>setTab("control")}><ChevronLeft size={15}/> Centro de control</button>}
       {tab==="home"&&<HomeDashboard schedule={schedule} pageName={workspacePage?.name} pageId={workspacePageId} onNavigate={next=>setTab(next as Tab)} onOpenSearch={()=>setPaletteOpen(true)}/>}
       {tab==="niches"&&<NicheLab pages={workspacePages} activePageId={workspacePageId} onChoosePage={value=>void changeWorkspacePage(value)}/>}
-      {tab==="creativeStudio"&&<CreativeStudio pages={workspacePages} pageId={workspacePageId} onChoosePage={value=>void changeWorkspacePage(value)} onSendToBulk={items=>{setCreativeHandoff(items);setTab("bulkImages")}} incoming={studioRows}/>}
+      {tab==="creativeStudio"&&<CreativeStudio key={workspacePageId} pages={workspacePages} pageId={workspacePageId} onChoosePage={value=>void changeWorkspacePage(value)} onSendToBulk={items=>{setCreativeHandoff(items);setTab("bulkImages")}} incoming={studioRows} onIncomingApplied={()=>setStudioRows(null)}/>}
       {tab==="creator"&&<>
         <QuickPostStudio categories={categories} library={library} editorialProfile={useEditorialProfile?editorialProfile:null} onSaveItems={saveFactoryItems} onSchedule={({text,category})=>{setPublisherPrefill({text,category,nonce:Date.now()});setTab("publisher")}}/>
         <PrayerReelGenerator/>
@@ -368,12 +352,12 @@ function EfimeroShell(){
 
       {tab==="bulkTexts"&&<BulkTextScheduler onAddMany={(items:any[])=>setSchedule(current=>{const byId=new Map(current.map(x=>[x.id,x]));for(const item of items)byId.set(item.id,item as ScheduleItem);return Array.from(byId.values()) as ScheduleItem[]})}/>}
 
-      {tab==="bulkImages"&&<BulkImageScheduler importedCreatives={creativeHandoff} onImported={()=>setCreativeHandoff([])} onAddMany={(items:any[])=>setSchedule(current=>{const byId=new Map(current.map(x=>[x.id,x]));for(const item of items)byId.set(item.id,item as ScheduleItem);return Array.from(byId.values()) as ScheduleItem[]})}/>}
+      {tab==="bulkImages"&&<BulkImageScheduler importedCreatives={creativeHandoff} onImported={()=>setCreativeHandoff([])} onAddMany={items=>setAllSchedule(current=>{const byId=new Map(current.map(x=>[x.id,x]));for(const item of items)byId.set(item.id,item as ScheduleItem);return Array.from(byId.values()) as ScheduleItem[]})}/>}
 
       {tab==="metaQueue"&&<MetaScheduledQueue onCancelled={(metaIds)=>setSchedule(current=>current.filter(item=>!item.metaPostId||!metaIds.includes(item.metaPostId)))}/>}
       {tab==="reels"&&<ReelManager/>}
 
-      {tab==="calendar"&&<EditorialCalendar items={schedule} onChange={(items:any[])=>setSchedule(items as ScheduleItem[])} onOpenCreator={()=>setTab("creator")} onSaveToLibrary={saveToLibrary}/>}
+      {tab==="calendar"&&<EditorialCalendar items={schedule} allItems={allSchedule} onChange={(items:any[])=>setSchedule(items as ScheduleItem[])} onOpenCreator={()=>setTab("creator")} onSaveToLibrary={saveToLibrary}/>}
 
       {tab==="library"&&<LibraryView library={library} setLibrary={setLibrary} categories={categories} pageId={workspacePageId} onReload={hydrate}/>}
       {tab==="categories"&&<CategoriesView categories={categories} onAdd={addCategory} onToggle={setCategoryEnabled} onRemove={removeCategory}/>}
@@ -408,12 +392,20 @@ function EfimeroShell(){
 
       {tab==="health"&&<SystemHealth schedule={schedule} library={library}/>}
       {tab==="ads"&&<AdsManager/>}
-      {tab==="reelStudio"&&<ReelStudio/>}
+      {tab==="youtube"&&<YoutubePublisher/>}
       {tab==="batch"&&<BatchGenerator onSendToStudio={(rows,template,source)=>{setStudioRows({rows,source,nonce:Date.now(),kind:template});setTab("creativeStudio")}}/>}
       {tab==="control"&&<ControlCenter onNavigate={(next)=>setTab(next as Tab)}/>}
 
     </main>
   </div>
+}
+
+function ChannelAvatar({name, picture}: {name: string; picture?: string | null}) {
+  const [failed, setFailed] = useState(false);
+  if (picture && !failed) {
+    return <img src={picture} alt="" width={28} height={28} loading="lazy" onError={() => setFailed(true)}/>;
+  }
+  return <span className="channelAvatar" aria-hidden="true">{name.trim().charAt(0).toUpperCase() || "?"}</span>;
 }
 
 function SidebarGroup({label,collapsed,children}:{label?:string;collapsed:boolean;children:any}){return <section className="sidebarGroup">{label&&<div className="sidebarGroupLabel" aria-hidden={collapsed}>{label}</div>}<div className="sidebarGroupItems">{children}</div></section>}

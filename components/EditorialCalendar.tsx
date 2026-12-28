@@ -11,7 +11,7 @@ import { usePages } from "@/lib/pagesContext";
 import { useConfirm } from "@/components/ui/DialogProvider";
 
 type Item={id:string;date:string;time:string;category:string;text:string;format:"Texto"|"Imagen";status:string;similarity?:number;imageDataUrl?:string;imageUrl?:string;pageId?:string;pageName?:string;metaPostId?:string;compliance?:any;publishError?:string};
-type Props={items:Item[];onChange:(items:Item[])=>void;onOpenCreator:()=>void;onSaveToLibrary?:(item:any,favorite?:boolean)=>void};
+type Props={items:Item[];allItems:Item[];onChange:(items:Item[])=>void;onOpenCreator:()=>void;onSaveToLibrary?:(item:any,favorite?:boolean)=>void};
 const iso=(d:Date)=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
 const pretty=(d:string)=>new Intl.DateTimeFormat("es-MX",{weekday:"short",day:"numeric",month:"short"}).format(new Date(`${d}T12:00:00`));
 const rangeDay=(d:string)=>new Intl.DateTimeFormat("es-MX",{day:"numeric",month:"short"}).format(new Date(`${d}T12:00:00`)).replace(".","");
@@ -19,17 +19,22 @@ const weekdayShort=(d:string)=>new Intl.DateTimeFormat("es-MX",{weekday:"short"}
 const longDate=(d:string)=>new Intl.DateTimeFormat("es-MX",{weekday:"long",day:"numeric",month:"long"}).format(new Date(`${d}T12:00:00`));
 const statusTone:Record<string,string>={Borrador:"neutral",Revisión:"warning",Aprobado:"success",Programado:"accent",Publicado:"muted",Error:"danger"};
 
-export default function EditorialCalendar({items,onChange,onOpenCreator,onSaveToLibrary}:Props){
+export default function EditorialCalendar({items:pageItems,allItems,onChange,onOpenCreator,onSaveToLibrary}:Props){
   const {pages,activePageId:pageId,setActivePage}=usePages();
   const confirm=useConfirm();
+  const [allPages, setAllPages] = useState(false);
+  const pageNames = new Map(pages.map(page => [page.id, page.name]));
+  const items = allPages ? allItems.filter(item => item.pageId && pageNames.has(item.pageId)) : pageItems;
   const [statusFilter,setStatusFilter]=useState("Todos"); const [categoryFilter,setCategoryFilter]=useState("Todas");
   const [busy,setBusy]=useState<string|null>(null); const [message,setMessage]=useState(""); const [error,setError]=useState("");
   const [weekOffset,setWeekOffset]=useState(0);const [now,setNow]=useState(()=>new Date());
   useEffect(()=>{const id=setInterval(()=>setNow(new Date()),60_000);return()=>clearInterval(id)},[]);
   const page=pages.find(p=>p.id===pageId);
   // Cola real de Facebook: incluye lo programado en bulk que no vive en el estado de la app.
-  const meta=useMetaQueue(pageId);
-  const metaPosts=useMemo(()=>metaOnly(meta.posts,items),[meta.posts,items]);
+  const meta=useMetaQueue(pageId, allPages ? pages.map(page => page.id) : undefined);
+  const metaPosts = allPages
+    ? pages.flatMap(page => metaOnly(meta.posts.filter(post => post.pageId === page.id), items.filter(item => item.pageId === page.id)))
+    : metaOnly(meta.posts.filter(post => post.pageId === pageId), items);
   const start=useMemo(()=>{const d=new Date();d.setHours(12,0,0,0);const delta=(d.getDay()+6)%7;d.setDate(d.getDate()-delta+weekOffset*7);return d},[weekOffset]);
   const days=useMemo(()=>Array.from({length:7},(_,i)=>{const d=new Date(start);d.setDate(d.getDate()+i);return iso(d)}),[start]);
   const cats=useMemo(()=>["Todas",...Array.from(new Set(items.map(x=>x.category)))],[items]);
@@ -132,18 +137,18 @@ export default function EditorialCalendar({items,onChange,onOpenCreator,onSaveTo
 
   return <>
     <div className="pageIntro">
-      <div><span className="overline">CALENDARIO EDITORIAL</span><h1>Calendario</h1><p>Tu semana de publicaciones de un vistazo. Arrastra una pieza a otro día para moverla y ábrela para editarla, revisarla o programarla.</p></div>
+      <div><span className="overline">CALENDARIO EDITORIAL</span><h1>Calendario</h1><p>{allPages ? "Consulta la semana completa. Selecciona una página para editar o programar sus publicaciones." : "Arrastra una pieza a otro día para moverla. Ábrela para editarla, revisarla o programarla."}</p></div>
       <div className="calIntroActions"><span className="timezoneBadge"><Globe2 size={14}/>{timezone}</span><button type="button" className="uiBtn uiBtnSecondary" onClick={onOpenCreator}><Sparkles size={16}/> Generar contenido</button></div>
     </div>
 
     <section className="calToolbar" aria-label="Filtros y acciones del calendario">
-      <label><span>Página</span><select value={pageId} onChange={e=>void setActivePage(e.target.value)}>{pages.map(p=><option key={p.id} value={p.id}>{formatPageLabel(p)}</option>)}</select></label>
+      <label><span>Página</span><select value={allPages ? "" : pageId} disabled={!!busy} onChange={e=>{setSelectedId(null);setAllPages(!e.target.value);if(e.target.value)void setActivePage(e.target.value)}}><option value="">Todas las páginas</option>{pages.map(p=><option key={p.id} value={p.id}>{formatPageLabel(p)}</option>)}</select></label>
       <label><span>Estado</span><select value={statusFilter} onChange={e=>setStatusFilter(e.target.value)}>{statuses.map(x=><option key={x}>{x}</option>)}</select></label>
       <label><span>Categoría</span><select value={categoryFilter} onChange={e=>setCategoryFilter(e.target.value)}>{cats.map(x=><option key={x}>{x}</option>)}</select></label>
-      <div className="calToolbarActions">
+      {!allPages&&<div className="calToolbarActions">
         <button type="button" className="uiBtn uiBtnSecondary" onClick={reviewAll}>{busy==="batch-review"?<Loader2 className="spin" size={16}/>:<ShieldCheck size={16}/>} Revisar borradores</button>
         <button type="button" className="uiBtn uiBtnPrimary" onClick={scheduleApproved}>{busy==="batch-schedule"?<Loader2 className="spin" size={16}/>:<CalendarDays size={16}/>} Programar aprobados</button>
-      </div>
+      </div>}
     </section>
 
     <div className="calWeekBar">
@@ -174,7 +179,7 @@ export default function EditorialCalendar({items,onChange,onOpenCreator,onSaveTo
           onDragOver={e=>e.preventDefault()}
           onDragEnter={()=>setDragOver(date)}
           onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node|null))setDragOver(current=>current===date?null:current)}}
-          onDrop={e=>{setDragOver(null);const id=e.dataTransfer.getData("text/plain");if(id)move(id,date)}}>
+          onDrop={e=>{setDragOver(null);const id=e.dataTransfer.getData("text/plain");if(id&&!allPages)move(id,date)}}>
           <header className="calDayHead">
             <div className="calDayLabel"><span>{weekdayShort(date)}</span><strong>{Number(date.slice(8,10))}</strong></div>
             {isToday&&<span className="statusPill tone-accent">Hoy</span>}
@@ -182,14 +187,14 @@ export default function EditorialCalendar({items,onChange,onOpenCreator,onSaveTo
           </header>
           <div className="calDayBody">
             {[...dayItems.map(item=>({time:item.time,item,post:null})),...dayMeta.map(post=>({time:post.time,item:null,post}))].sort((a,b)=>a.time.localeCompare(b.time)).map(({item,post})=>{
-              if(post)return <article key={`meta-${post.id}`} className="calBlock isMeta" data-tone="accent" title="Programada directamente en Facebook. Para cancelarla usa Cola de Meta.">
+              if(post)return <article key={`meta-${post.pageId}-${post.id}`} className="calBlock isMeta" data-tone="accent" title="Programada directamente en Facebook. Para cancelarla usa Cola de Meta.">
                 <div className="calBlockTop"><span className="calBlockTime">{post.time}</span><span className="statusPill tone-accent">Facebook</span></div>
                 <p className="calBlockText">{post.text||"Publicación sin texto (solo imagen)"}</p>
-                <div className="calBlockMeta"><Globe2 size={12}/><span>{post.category||"Cola de Facebook"}</span></div>
+                <div className="calBlockMeta"><Globe2 size={12}/><span>{allPages ? pageNames.get(post.pageId ?? "") : post.category||"Cola de Facebook"}</span></div>
               </article>;
               if(!item)return null;
               const future=isScheduleInFuture(item.date,item.time,META_MIN_SCHEDULE_MINUTES,now);const expired=!future&&item.status!=="Publicado";const tone=statusTone[item.status]||"neutral";
-              return <article key={item.id} draggable role="button" tabIndex={0} data-tone={tone}
+              return <article key={item.id} draggable={!allPages} role="button" tabIndex={0} data-tone={tone}
                 className={`calBlock${expired?" isExpired":""}${selectedId===item.id?" isSelected":""}`}
                 aria-label={`${item.time} · ${item.status} · ${item.category}. Abrir detalle`}
                 onDragStart={e=>e.dataTransfer.setData("text/plain",item.id)}
@@ -198,7 +203,7 @@ export default function EditorialCalendar({items,onChange,onOpenCreator,onSaveTo
                 onKeyDown={e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();setSelectedId(item.id)}}}>
                 <div className="calBlockTop"><span className="calBlockTime">{busy===item.id&&<Loader2 className="spin" size={12}/>}{item.time}</span><span className={`statusPill tone-${tone}`}>{item.status}</span></div>
                 <p className="calBlockText">{item.text||"Publicación sin texto"}</p>
-                <div className="calBlockMeta">{item.format==="Imagen"&&<ImageIcon size={12}/>}<span>{item.category}</span></div>
+                <div className="calBlockMeta">{item.format==="Imagen"&&<ImageIcon size={12}/>}<span>{allPages ? pageNames.get(item.pageId || "") : item.category}</span></div>
                 {(expired||item.publishError)&&<div className="calBlockFlags">
                   {expired&&<span className="calFlag warn"><Clock3 size={12}/> Hora pasada</span>}
                   {item.publishError&&<span className="calFlag danger"><AlertTriangle size={12}/> Error al publicar</span>}
@@ -211,7 +216,7 @@ export default function EditorialCalendar({items,onChange,onOpenCreator,onSaveTo
       })}
     </section>
 
-    <p className="pageFootnote"><CalendarDays size={14}/> Al mover una pieza a otro día o cambiar su hora, vuelve a Borrador. Solo las piezas aprobadas se pueden programar o publicar.</p>
+    {!allPages&&<p className="pageFootnote"><CalendarDays size={14}/> Al mover una pieza a otro día o cambiar su hora, vuelve a Borrador. Solo las piezas aprobadas se pueden programar o publicar.</p>}
 
     {selected&&(()=>{
       const item=selected;const future=isScheduleInFuture(item.date,item.time,META_MIN_SCHEDULE_MINUTES,now);const expired=!future&&item.status!=="Publicado";const tone=statusTone[item.status]||"neutral";const itemBusy=busy===item.id;const c=item.compliance;
@@ -222,14 +227,14 @@ export default function EditorialCalendar({items,onChange,onOpenCreator,onSaveTo
             <div>
               <span className="calSheetDate">{longDate(item.date)}</span>
               <h2 id="calSheetTitle">Publicación de las {item.time}</h2>
-              <div className="calSheetTags"><span className={`statusPill tone-${tone}`}>{item.status}</span><span className="calTag">{item.category}</span><span className="calTag">{item.format}</span>{item.pageName&&<span className="calTag">{item.pageName}</span>}</div>
+              <div className="calSheetTags"><span className={`statusPill tone-${tone}`}>{item.status}</span><span className="calTag">{item.category}</span><span className="calTag">{item.format}</span>{item.pageId&&<span className="calTag">{pageNames.get(item.pageId) || item.pageName}</span>}</div>
             </div>
             <button type="button" className="uiIconBtn" onClick={()=>setSelectedId(null)} aria-label="Cerrar panel"><X size={16}/></button>
           </header>
 
           <div className="calSheetBody">
-            <label className="calField calFieldTime"><span>Hora</span><input type="time" min={minTimeForDate(item.date,META_MIN_SCHEDULE_MINUTES,now)} value={item.time} onChange={e=>patch(item.id,{time:e.target.value,status:"Borrador"})}/></label>
-            <label className="calField"><span>Texto</span><textarea value={item.text} onChange={e=>patch(item.id,{text:e.target.value,status:"Borrador",compliance:undefined})}/></label>
+            <label className="calField calFieldTime"><span>Hora</span><input type="time" readOnly={allPages} min={minTimeForDate(item.date,META_MIN_SCHEDULE_MINUTES,now)} value={item.time} onChange={e=>patch(item.id,{time:e.target.value,status:"Borrador"})}/></label>
+            <label className="calField"><span>Texto</span><textarea readOnly={allPages} value={item.text} onChange={e=>patch(item.id,{text:e.target.value,status:"Borrador",compliance:undefined})}/></label>
             {item.imageDataUrl&&<img className="calSheetImage" src={item.imageDataUrl} alt="Creatividad"/>}
             <div className={c?(c.status==="pass"?"scheduleValidity ok":"scheduleValidity warn"):"scheduleValidity"}><ShieldCheck size={16}/><span>{c?<>Compliance {c.score}/100 · {c.status==="pass"?"texto aprobado.":"requiere revisión."}</>:"Compliance sin revisar. Revísalo antes de programar."}</span></div>
             {expired&&<div className="scheduleValidity warn"><Clock3 size={16}/><span>Esa hora ya pasó o está muy cerca. Elige una al menos {META_MIN_SCHEDULE_MINUTES} min hacia adelante para programar.</span></div>}
@@ -237,7 +242,7 @@ export default function EditorialCalendar({items,onChange,onOpenCreator,onSaveTo
             {notice}
           </div>
 
-          <footer className="calSheetFoot">
+          {!allPages&&<footer className="calSheetFoot">
             {item.status!=="Aprobado"&&<p className="calSheetHint">Para programar o publicar, la pieza debe estar en Aprobado.</p>}
             <div className="calSheetPrimary">
               <button type="button" className="uiBtn uiBtnPrimary" onClick={()=>publish(item,false)} disabled={itemBusy||item.status!=="Aprobado"||!future}><Clock3 size={16}/> Programar</button>
@@ -249,7 +254,7 @@ export default function EditorialCalendar({items,onChange,onOpenCreator,onSaveTo
               <button type="button" className="uiIconBtn" onClick={()=>onSaveToLibrary?.(item,true)} title="Guardar en favoritos" aria-label="Guardar en favoritos"><Star size={16}/></button>
               <button type="button" className="uiIconBtn danger calSheetDelete" onClick={()=>void removeItem(item)} disabled={itemBusy} title={item.status==="Programado"?"Cancelar programación en Facebook":"Eliminar de Efímero"} aria-label={item.status==="Programado"?"Cancelar programación en Facebook":"Eliminar de Efímero"}>{itemBusy?<Loader2 className="spin" size={16}/>:<Trash2 size={16}/>}</button>
             </div>
-          </footer>
+          </footer>}
         </aside>
       </>;
     })()}

@@ -20,7 +20,7 @@ export async function POST(request: NextRequest) {
   const body = await request.json().catch(() => ({}));
   const preset = BATCH_PRESETS.find(p => p.id === body.preset);
   if (!preset) return NextResponse.json({ error: "Elige el tipo de contenido." }, { status: 400 });
-  const provider: TextProvider = body.provider === "claudeapi" ? "claudeapi" : "cheaperinference";
+  const provider: TextProvider = "cheaperinference";
   const count = Math.max(5, Math.min(preset.max, Math.round(Number(body.count || 20))));
   const themes = String(body.themes || "").slice(0, 400);
   const existing: string[] = (Array.isArray(body.existing) ? body.existing : []).map((x: unknown) => String(x || "")).filter(Boolean).slice(0, 3000);
@@ -36,7 +36,7 @@ export async function POST(request: NextRequest) {
     while (queue.length) {
       const i = queue.shift() as number;
       const size = Math.min(preset.perCall, count - i * preset.perCall);
-      try { batches[i] = parseBatch(await generateText(provider, system, batchPrompt(preset, size, themes, avoidSample))); }
+      try { batches[i] = parseBatch(await generateText(system, batchPrompt(preset, size, themes, avoidSample))); }
       catch (error: any) { errors.push(String(error?.message || "Falló una tanda.")); }
     }
   }));

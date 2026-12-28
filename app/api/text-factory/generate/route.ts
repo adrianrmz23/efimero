@@ -1,3 +1,4 @@
+import { ciApiKey, ciStructured, ciTextModel } from "@/lib/cheaperInference";
 import { NextRequest, NextResponse } from "next/server";
 import { localComplianceReview, sanitizeEngagementBait } from "@/lib/metaCompliance";
 import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
@@ -31,7 +32,7 @@ export async function POST(request: NextRequest) {
   let examples: Example[] = Array.isArray(body.examples) ? body.examples.slice(0, 24) : [];
   const profile = body.profile && typeof body.profile === "object" ? body.profile : null;
   const learningProfile = body.learningProfile && typeof body.learningProfile === "object" ? body.learningProfile : null;
-  const apiKey = process.env.OPENAI_API_KEY;
+  const apiKey = ciApiKey();
 
   // Bloque 23: recupera ejemplos semánticamente cercanos del dataset editorial.
   if (apiKey && body.smartDataset !== false) {
@@ -56,7 +57,7 @@ export async function POST(request: NextRequest) {
     });
   }
 
-  const model = process.env.OPENAI_MODEL || "gpt-5-mini";
+  const model = ciTextModel();
   const profileContext = profile ? `\nHuella editorial: ${String(profile.generationInstruction || profile.summary || "")}` : "";
   const learningContext = learningProfile ? `\nAprendizaje por rendimiento: ${String(learningProfile.generationInstruction || "")}\nReglas observadas: ${(Array.isArray(learningProfile.rules)?learningProfile.rules:[]).join(" | ")}` : "";
   const sample = examples.map((x, i) => {
@@ -66,17 +67,7 @@ export async function POST(request: NextRequest) {
 
   const prompt = `Eres la Fábrica de Textos de Efímero. Genera ${count} textos NUEVOS para Facebook.\n\nObjetivo editorial: ${objective}.\nCategoría solicitada: ${category}.\nLongitud: ${length}.\n${profileContext}${learningContext}\n\nUsa los ejemplos solo para aprender estructuras, longitud, tono y tipos de hook. NO copies frases, metáforas distintivas ni secuencias de palabras. Evita variantes casi idénticas. Cada texto debe poder publicarse por sí solo y sonar natural en español de México.\n\nSi el objetivo es Compartibilidad, prioriza identificación emocional sin pedir que compartan. Si es Comentarios, usa preguntas naturales pero NUNCA ordenes comentar ni responder. Si es Equilibrado, mezcla identificación, conversación y variedad. REGLA OBLIGATORIA META: no incluyas llamados directos a comentar, compartir, reaccionar, dar like, etiquetar, seguir la página o activar notificaciones; no uses engagement bait, clickbait ni incentivos artificiales.\n\nHistórico de referencia con señales de rendimiento:\n${sample || "Sin ejemplos disponibles."}\n\nDevuelve JSON válido. Para cada texto incluye un pattern breve que describa su estructura, no una predicción de viralidad.`;
 
-  const response = await fetch("https://api.openai.com/v1/responses", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      model,
-      input: prompt,
-      text: {
-        format: {
-          type: "json_schema",
-          name: "efimero_factory_batch",
-          schema: {
+  const response = await ciStructured(model, prompt, {
             type: "object",
             additionalProperties: false,
             properties: {
@@ -97,11 +88,7 @@ export async function POST(request: NextRequest) {
               },
             },
             required: ["items"],
-          },
-        },
-      },
-    }),
-  });
+          });
 
   if (!response.ok) {
     const detail = await response.text();
@@ -109,7 +96,7 @@ export async function POST(request: NextRequest) {
   }
 
   const data = await response.json();
-  const outputText = data.output_text || data.output?.flatMap((o: any) => o.content || []).find((c: any) => c.type === "output_text")?.text;
+  const outputText = data?.choices?.[0]?.message?.content;
   try {
     const parsed = JSON.parse(outputText || "{}");
     const rawItems = Array.isArray(parsed?.items) ? parsed.items.slice(0, count) : [];
@@ -120,7 +107,7 @@ export async function POST(request: NextRequest) {
       const compliance = localComplianceReview(text);
       return { ...item, text, compliance };
     }).filter((item:any) => item.text && item.compliance.status !== "block");
-    return NextResponse.json({ source: "openai", model, items, complianceChecked: true });
+    return NextResponse.json({ source: "cheaperinference", model, items, complianceChecked: true });
   } catch {
     return NextResponse.json({ error: "La respuesta del generador no pudo interpretarse." }, { status: 502 });
   }

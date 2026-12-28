@@ -7,17 +7,31 @@ export const ciSpeechModel = () => (process.env.CI_SPEECH_MODEL || "gemini-3.8-f
 // Precio aproximado del clip de video por segundo (USD), solo para mostrar el estimado.
 export const ciVideoPricePerSecond = () => { const v = Number(process.env.CI_VIDEO_PRICE_PER_SECOND || .042); return Number.isFinite(v) && v > 0 ? v : .042; };
 
+export const ciApiKey = () => (process.env.CHEAPERINFERENCE_API_KEY || process.env.CHEAPESTINFERENCE_API_KEY || process.env.CHEAPINFERENCE_API_KEY || "").trim();
+
 function config() {
-  const key = (process.env.CHEAPERINFERENCE_API_KEY || process.env.CHEAPESTINFERENCE_API_KEY || process.env.CHEAPINFERENCE_API_KEY || "").trim();
+  const key = ciApiKey();
   if (!key) throw Object.assign(new Error("Falta CHEAPERINFERENCE_API_KEY en las variables de entorno."), { status: 501 });
   const configured = process.env.CHEAPERINFERENCE_BASE_URL || process.env.CHEAPESTINFERENCE_BASE_URL || process.env.CHEAPINFERENCE_BASE_URL || "https://api.cheaperinference.com/v1";
   // Versiones anteriores documentaron por error "cheapestinference".
   return { key, base: configured.replace("api.cheapestinference.com", "api.cheaperinference.com").replace(/\/$/, "") };
 }
 
-async function call(path: string, body: Record<string, unknown>, timeoutMs: number) {
+export function ciStructured(model: string, input: string | { role: string; content: unknown }[], schema: Record<string, unknown>) {
+  const messages = typeof input === "string" ? [{ role: "user", content: input }] : input;
+  return ciRequest("/chat/completions", {
+    model, messages,
+    response_format: { type: "json_schema", json_schema: { name: "editorial_result", schema } },
+  });
+}
+
+export async function ciRequest(path: string, body: Record<string, unknown>, timeoutMs = 110_000) {
   const { key, base } = config();
-  const response = await fetch(`${base}${path}`, { method: "POST", headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" }, body: JSON.stringify(body), cache: "no-store", signal: AbortSignal.timeout(timeoutMs) });
+  return fetch(`${base}${path}`, { method: "POST", headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" }, body: JSON.stringify(body), cache: "no-store", signal: AbortSignal.timeout(timeoutMs) });
+}
+
+async function call(path: string, body: Record<string, unknown>, timeoutMs: number) {
+  const response = await ciRequest(path, body, timeoutMs);
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
     throw Object.assign(new Error(String(data?.error?.message || `Cheaper Inference respondió ${response.status}.`)), { status: response.status === 402 ? 402 : 502 });

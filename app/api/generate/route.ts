@@ -100,17 +100,6 @@ async function cheaperInference(prompt:string,count:number,maxTokensHint=450){
   return {items,model,source:"cheaperinference"};
 }
 
-async function openAI(prompt:string,count:number){
-  const apiKey=process.env.OPENAI_API_KEY;if(!apiKey)return null;
-  const model=process.env.OPENAI_MODEL||"gpt-5.6-luna";
-  const response=await fetch("https://api.openai.com/v1/responses",{
-    method:"POST",headers:{Authorization:`Bearer ${apiKey}`,"Content-Type":"application/json"},
-    body:JSON.stringify({model,input:prompt,text:{format:{type:"json_schema",name:"efimero_posts",schema:{type:"object",additionalProperties:false,properties:{items:{type:"array",items:{type:"string"},minItems:1,maxItems:30}},required:["items"]}}}}),
-  });
-  if(!response.ok)return null;
-  const data=await response.json();const outputText=data.output_text||data.output?.flatMap((o:any)=>o.content||[]).find((c:any)=>c.type==="output_text")?.text;const parsed=extractJson(outputText||"{}");
-  return {items:Array.isArray(parsed?.items)?parsed.items.filter((x:unknown)=>typeof x==="string").slice(0,count):[],model,source:"openai"};
-}
 
 export async function POST(request: NextRequest) {
   const body = await request.json().catch(() => ({}));
@@ -154,9 +143,6 @@ Devuelve SOLO JSON válido: {"items":["texto 1","texto 2"]}.`;
   let generated:any=null;
   const maxTokensHint=isLongReligious?Math.max(900,count*520):450;
   try{generated=await cheaperInference(prompt,count,maxTokensHint)}catch(error:any){providerErrors.push(error?.message||"Falló Cheaper Inference.")}
-  if(!generated?.items?.length){
-    try{generated=await openAI(prompt,count)}catch(error:any){providerErrors.push(error?.message||"Falló OpenAI.")}
-  }
   if(!generated?.items?.length){
     const allowLocal=String(process.env.ALLOW_LOCAL_GENERATION_FALLBACK||"").toLowerCase()==="true";
     if(!allowLocal){

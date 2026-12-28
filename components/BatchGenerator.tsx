@@ -6,20 +6,18 @@ import { usePages } from "@/lib/pagesContext";
 import { supabase } from "@/lib/supabase";
 import type { SheetRow } from "@/lib/spreadsheetImport";
 
-type Provider = { id: "cheaperinference" | "claudeapi"; label: string; model: string; ready: boolean };
+type Provider = { id: "cheaperinference"; label: string; model: string; ready: boolean };
 type Preset = { id: string; label: string; page: string; template: "minimal" | "photo"; max: number };
 type Row = { titulo: string; texto: string; caption: string };
 type Props = { onSendToStudio: (rows: SheetRow[], template: "minimal" | "photo", source: string) => void };
-const PROVIDER_KEY = "efimero:batch:provider";
 
 function saveFile(blob: Blob, name: string) { const url = URL.createObjectURL(blob); const a = document.createElement("a"); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000); }
 const csvOf = (rows: Row[]) => "﻿" + [["titulo", "texto", "caption"], ...rows.map(r => [r.titulo, r.texto, r.caption])].map(r => r.map(v => `"${v.replace(/"/g, '""').replace(/\r?\n/g, "\r\n")}"`).join(",")).join("\r\n");
 
 export default function BatchGenerator({ onSendToStudio }: Props) {
   const { pages, activePageId } = usePages();
-  const [providers, setProviders] = useState<Provider[]>([]);
+  const [providerInfo, setProviderInfo] = useState<Provider>();
   const [presets, setPresets] = useState<Preset[]>([]);
-  const [provider, setProvider] = useState<Provider["id"]>("cheaperinference");
   const [presetId, setPresetId] = useState("efimero-frases");
   const [count, setCount] = useState(50);
   const [themes, setThemes] = useState("");
@@ -34,10 +32,7 @@ export default function BatchGenerator({ onSendToStudio }: Props) {
 
   useEffect(() => {
     fetch("/api/content/batch", { cache: "no-store" }).then(r => r.json()).then(d => {
-      setProviders(d.providers || []); setPresets(d.presets || []);
-      let saved = ""; try { saved = localStorage.getItem(PROVIDER_KEY) || ""; } catch { /* Sin almacenamiento local. */ }
-      const list: Provider[] = d.providers || [];
-      setProvider((list.find(p => p.id === saved && p.ready) || list.find(p => p.ready) || list[0])?.id || "cheaperinference");
+      setProviderInfo(d.providers?.[0]); setPresets(d.presets || []);
     }).catch(() => setError("No se pudo cargar la configuración del generador."));
   }, []);
   useEffect(() => { if (!pageId && activePageId) setPageId(activePageId); }, [activePageId, pageId]);
@@ -50,13 +45,12 @@ export default function BatchGenerator({ onSendToStudio }: Props) {
   }, [pageId]);
   useEffect(() => { if (preset && count > preset.max) setCount(preset.max); }, [preset, count]);
 
-  function chooseProvider(id: Provider["id"]) { setProvider(id); try { localStorage.setItem(PROVIDER_KEY, id); } catch { /* Sin almacenamiento local. */ } }
 
   async function generate(append: boolean) {
     setBusy(true); setError(""); setNotice("");
     try {
       const existing = [...history, ...(append ? rows.map(r => r.texto) : [])];
-      const r = await fetch("/api/content/batch", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ preset: presetId, provider, count, themes, existing }) });
+      const r = await fetch("/api/content/batch", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ preset: presetId, count, themes, existing }) });
       const d = await r.json(); if (!r.ok) throw new Error(d.error || "No se pudo generar el lote.");
       const next: Row[] = append ? [...rows, ...d.rows] : d.rows;
       setRows(next); setRejected(append ? [...rejected, ...(d.rejected || [])] : d.rejected || []);
@@ -66,7 +60,6 @@ export default function BatchGenerator({ onSendToStudio }: Props) {
   }
 
   const patch = (i: number, p: Partial<Row>) => setRows(cur => cur.map((r, k) => k === i ? { ...r, ...p } : r));
-  const providerInfo = providers.find(p => p.id === provider);
   const reasons = useMemo(() => rejected.reduce<Record<string, number>>((acc, r) => ({ ...acc, [r.reason]: (acc[r.reason] || 0) + 1 }), {}), [rejected]);
 
   return <div className="reelStudio">
@@ -80,7 +73,7 @@ export default function BatchGenerator({ onSendToStudio }: Props) {
           <label className="field"><span>Página <small>para no repetir lo ya programado</small></span><select value={pageId} onChange={e => setPageId(e.target.value)}><option value="">Sin revisar historial</option>{pages.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
         </div>
         <label className="field"><span>Temas o enfoque <small>opcional</small></span><input value={themes} maxLength={400} onChange={e => setThemes(e.target.value)} placeholder={preset?.template === "photo" ? "familia, trabajo, salud, San Judas, noche…" : "desamor, motivación, humor de lunes…"} /></label>
-        <div className="field"><span>Generar con</span><div className="segmented" role="group" aria-label="Proveedor">{providers.map(p => <button type="button" key={p.id} className={provider === p.id ? "active" : ""} disabled={!p.ready} title={p.ready ? p.model : "Falta configurarlo en las variables de entorno"} onClick={() => chooseProvider(p.id)}>{p.label}</button>)}</div>
+        <div className="field"><span>Cheaper Inference</span>
           {providerInfo && <small className="studioHint">{providerInfo.ready ? `Modelo: ${providerInfo.model}` : "No configurado: agrega sus variables en Vercel (ver .env.example)."}</small>}</div>
         <div className="reelToolbar">
           <button type="button" className="uiBtn uiBtnPrimary" onClick={() => void generate(false)} disabled={busy || !providerInfo?.ready}>{busy ? <Loader2 className="spin" size={16} /> : <Sparkles size={16} />} {busy ? "Generando… (hasta 2 min)" : `Generar ${count}`}</button>

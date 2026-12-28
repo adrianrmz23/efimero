@@ -11,15 +11,17 @@ import { AlertTriangle, CalendarClock, Check, Church, Copy, Images, Search, Down
 import { exampleCsv, readSpreadsheet, type SheetRow } from "@/lib/spreadsheetImport";
 import { findDuplicates, type ScheduledText } from "@/lib/creativeDuplicates";
 import { supabase } from "@/lib/supabase";
-import { CREATIVE_DIMENSIONS, drawCreative, splitCreativeBatch, type CreativeAspect, type CreativeBrand, type CreativeContent, type CreativeKind, type CreativeQueueItem } from "@/lib/creativeStudio";
+import { CREATIVE_DIMENSIONS, EDITORIAL_TEMPLATES, drawCreative, isEditorialKind, splitCreativeBatch, type CreativeAspect, type CreativeBrand, type CreativeContent, type CreativeKind, type CreativeQueueItem } from "@/lib/creativeStudio";
 import { HIGHLIGHT_TEMPLATES, isHighlightKind } from "@/lib/highlightTemplates";
 import { imagesToZip } from "@/lib/browserZip";
 import { formatPageLabel } from "@/lib/pageLabels";
 import { loadSaintArts, saveSaintArt, removeSaintArt, loadBackgrounds, saveBackground, removeBackground, type SavedBackground } from "@/lib/creativeArtStore";
+import CreativeBatchHistory from "@/components/CreativeBatchHistory";
+import { recordCreativeBatch, updateCreativePiece } from "@/lib/creativeBatchHistory";
 import { useConfirm } from "@/components/ui/DialogProvider";
 
 type Page={id:string;name:string;followers_count?:number|null;fan_count?:number|null};
-type Props={pages:Page[];pageId:string;onChoosePage:(id:string)=>void;onSendToBulk:(items:CreativeQueueItem[])=>void;incoming?:{rows:SheetRow[];source:string;nonce:number;kind?:"minimal"|"photo"}|null};
+type Props={pages:Page[];pageId:string;onChoosePage:(id:string)=>void;onSendToBulk:(items:CreativeQueueItem[])=>void;onIncomingApplied?:()=>void;incoming?:{rows:SheetRow[];source:string;nonce:number;kind?:"minimal"|"photo"}|null};
 type Generated=CreativeQueueItem & {label:string;index:number;artMissing?:boolean;stale?:boolean};
 type StockPhoto={id:string;thumb:string;full:string;alt:string;color:string};
 type Review={status:"pass"|"review"|"block";issues:{message:string}[];correctedText?:string};
@@ -28,6 +30,8 @@ const reviewReason=(r?:Review)=>r?.issues?.[0]?.message||"Necesita revisión man
 const shortDate=(value:string)=>new Date(`${value.slice(0,10)}T12:00:00`).toLocaleDateString("es-MX",{day:"numeric",month:"short"});
 const defaults:CreativeContent={kind:"prayer",saint:"San Benito",intention:"protección y paz",title:"Oración de la noche",body:"Señor,\npongo en tus manos este día.\nSana mi cansancio,\naquieta mis pensamientos\ny déjame descansar en tu paz.\n\nAmén."};
 const maxBatch=100;
+type CreativeDraft = { kind: CreativeKind; aspect: CreativeAspect; content: CreativeContent; rows: SheetRow[]; batch: string; sheetName: string };
+const draftKey = (pageId: string) => "efimero:creative-draft:" + pageId;
 const saintKey=(value:string)=>value.trim().toLocaleLowerCase("es-MX");
 const newBrand=(name:string):CreativeBrand=>({name,handle:"",avatar:"",logo:"",accent:"#ae813f"});
 function saveFile(blob:Blob,name:string){const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000)}
@@ -41,10 +45,11 @@ async function prepareImage(file:File,maxDim=1700,keepTransparency=false){
 }
 const humanFile=(name:string,i:number)=>`${name.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"").slice(0,40)||"efimero"}-${String(i+1).padStart(2,"0")}.jpg`;
 
-export default function CreativeStudio({pages,pageId,onChoosePage,onSendToBulk,incoming}:Props){
+export default function CreativeStudio({pages,pageId,onChoosePage,onSendToBulk,incoming,onIncomingApplied}:Props){
  const [kind,setKind]=useState<CreativeKind>("prayer"); const [aspect,setAspect]=useState<CreativeAspect>("1:1");const [content,setContent]=useState<CreativeContent>(defaults);
  const [brand,setBrand]=useState<CreativeBrand>(newBrand("Tu página"));const [art,setArt]=useState("");const [artBySaint,setArtBySaint]=useState<Record<string,string>>({});const [autoSaintArt,setAutoSaintArt]=useState(false);const [batch,setBatch]=useState("");const [rows,setRows]=useState<SheetRow[]>([]);const [sheetName,setSheetName]=useState("");
  const [preview,setPreview]=useState("");const [renderError,setRenderError]=useState("");const [generated,setGenerated]=useState<Generated[]>([]);
+ const [draftStatus, setDraftStatus] = useState("");
  const [busy,setBusy]=useState("");const [error,setError]=useState("");const [notice,setNotice]=useState("");const [loadedPage,setLoadedPage]=useState<string|null>(null);
  const canvas=useRef<HTMLCanvasElement>(null);const artRef=useRef<HTMLInputElement>(null);const avatarRef=useRef<HTMLInputElement>(null);const logoRef=useRef<HTMLInputElement>(null);const sheetRef=useRef<HTMLInputElement>(null);
  const [reviews,setReviews]=useState<Record<string,Review>>({});const [backgrounds,setBackgrounds]=useState<SavedBackground[]>([]);const bgRef=useRef<HTMLInputElement>(null);
@@ -93,16 +98,34 @@ export default function CreativeStudio({pages,pageId,onChoosePage,onSendToBulk,i
  function updateBrand(patch:Partial<CreativeBrand>){setBrand(cur=>({...cur,...patch}));setGenerated([])}
  useEffect(()=>{
    const name=currentPage?.name||"Tu página";let b=newBrand(name);let savedKind:CreativeKind="prayer";
-   try{const stored=pageId&&localStorage.getItem(`efimero:creative:v1.9:${pageId}`);if(stored){const data=JSON.parse(stored);if(data?.brand&&typeof data.brand==="object")b={...b,...data.brand,name:String(data.brand.name||name)};if(isHighlightKind(data?.kind)||["prayer","minimal","photo"].includes(data?.kind))savedKind=data.kind;}}catch{/* Prefer fresh defaults for invalid local preferences. */}
-   setBrand(b);setKind(savedKind);setAspect(savedKind==="prayer"?"1:1":"4:5");setArt("");setArtBySaint({});setGenerated([]);setLoadedPage(pageId||"");setError("");setNotice("");
- },[pageId,currentPage?.name]);
+   try{const stored=pageId&&localStorage.getItem(`efimero:creative:v1.9:${pageId}`);if(stored){const data=JSON.parse(stored);if(data?.brand&&typeof data.brand==="object")b={...b,...data.brand,name:String(data.brand.name||name)};if(isHighlightKind(data?.kind)||["prayer","minimal","photo"].includes(data?.kind)||isEditorialKind(data?.kind))savedKind=data.kind;}}catch{/* Prefer fresh defaults for invalid local preferences. */}
+   let draft: CreativeDraft | null = null;
+   try { if (pageId) draft = JSON.parse(localStorage.getItem(draftKey(pageId)) || "null"); } catch { setDraftStatus("No se pudo abrir el borrador guardado."); }
+   setBrand(b);
+   setKind(draft?.kind ?? savedKind);
+   setAspect(draft?.aspect ?? (savedKind === "prayer" ? "1:1" : "4:5"));
+   setContent(draft?.content ?? defaults);
+   setRows(draft?.rows ?? []);
+   setBatch(draft?.batch ?? "");
+   setSheetName(draft?.sheetName ?? "");
+   setArt("");setArtBySaint({});setGenerated([]);setLoadedPage(pageId||"");setError("");setNotice("");
+ },[pageId]);
+ useEffect(() => {
+   if (!pageId || loadedPage !== pageId) return;
+   const draft: CreativeDraft = { kind, aspect, content, rows, batch, sheetName };
+   try {
+     localStorage.setItem(draftKey(pageId), JSON.stringify(draft));
+     setDraftStatus("Borrador guardado en este navegador.");
+   } catch { setDraftStatus("No se pudo guardar el borrador en este navegador."); }
+ }, [pageId, loadedPage, kind, aspect, content, rows, batch, sheetName]);
  // Frases enviadas desde el Learning Agent: llegan como filas con la plantilla de texto minimalista.
  const appliedIncoming=useRef(0);
- useEffect(()=>{if(!incoming?.rows.length||incoming.nonce===appliedIncoming.current||loadedPage!==pageId)return;appliedIncoming.current=incoming.nonce;setRows(incoming.rows.slice(0,maxBatch));setSheetName(incoming.source);setBatch("");setKind(incoming.kind||"minimal");setAspect("4:5");setGenerated([]);setError("");setNotice(`${Math.min(incoming.rows.length,maxBatch)} piezas recibidas de ${incoming.source}. Revísalas y genera el lote.`);},[incoming?.nonce,loadedPage]);
+ useEffect(()=>{if(!incoming?.rows.length||incoming.nonce===appliedIncoming.current||loadedPage!==pageId)return;appliedIncoming.current=incoming.nonce;setRows(incoming.rows.slice(0,maxBatch));setSheetName(incoming.source);setBatch("");setKind(incoming.kind||"minimal");setAspect("4:5");setGenerated([]);setError("");setNotice(`${Math.min(incoming.rows.length,maxBatch)} piezas recibidas de ${incoming.source}. Revísalas y genera el lote.`);onIncomingApplied?.();},[incoming,loadedPage,pageId,onIncomingApplied]);
  useEffect(()=>{setBackgrounds([]);if(!pageId)return;let cancelled=false;loadBackgrounds(pageId).then(list=>{if(!cancelled)setBackgrounds(list)}).catch(()=>{/* IndexedDB es opcional. */});return()=>{cancelled=true};},[pageId]);
- useEffect(()=>{if(!pageId)return;let cancelled=false;loadSaintArts(pageId).then(arts=>{if(!cancelled){setArtBySaint(arts);setArt(arts[saintKey(content.saint)]||"");}}).catch(()=>{/* IndexedDB is optional. The in-memory artwork will still work. */});return()=>{cancelled=true};},[pageId]);
+ useEffect(()=>{if(!pageId)return;let cancelled=false;loadSaintArts(pageId).then(arts=>{if(!cancelled){setArtBySaint(arts);}}).catch(()=>{/* IndexedDB is optional. The in-memory artwork will still work. */});return()=>{cancelled=true};},[pageId]);
  useEffect(()=>{if(loadedPage!==pageId||!pageId)return;try{localStorage.setItem(`efimero:creative:v1.9:${pageId}`,JSON.stringify({brand,kind}));}catch{setNotice("No se pudo guardar la identidad en este navegador. Comprueba el espacio disponible.");}},[brand,kind,pageId,loadedPage]);
  useEffect(()=>{let active=true;const node=canvas.current;if(!node)return;void drawCreative(node,{...content,kind},brand,{art:kind==="photo"?(backgrounds[0]?.dataUrl||""):art},aspect).then(x=>{if(!active)return;setPreview(x.dataUrl);setRenderError(x.error||"")}).catch(e=>{if(active){setPreview("");setRenderError(e?.message||"Error de composición.")}});return()=>{active=false}},[content,kind,brand,art,aspect,backgrounds]);
+ useEffect(()=>{setArt(artBySaint[saintKey(content.saint)]||"")},[artBySaint,content.saint]);
  async function pickImage(event:React.ChangeEvent<HTMLInputElement>,destination:"art"|"avatar"|"logo"){
    const f=event.target.files?.[0];event.target.value="";if(!f)return;setBusy("upload");setError("");
    try{const data=await prepareImage(f,destination==="art"?1700:300,destination!=="art");if(destination==="art"){setArt(data);setArtBySaint(prev=>({...prev,[saintKey(content.saint)]:data}));if(pageId)await saveSaintArt(pageId,content.saint,data).catch(()=>setNotice("El arte está disponible durante esta sesión, pero no pudo guardarse en la biblioteca local."));}else updateBrand({[destination]:data});setGenerated([]);setNotice("Imagen cargada. La identidad y los textos se componen sin IA.");}
@@ -158,16 +181,29 @@ export default function CreativeStudio({pages,pageId,onChoosePage,onSendToBulk,i
      }
      // Fondos: se reparten en orden desde un punto al azar, así dos piezas seguidas no repiten fondo.
      const bgStart=Math.floor(Math.random()*Math.max(1,backgrounds.length));
+     const batchId = (only ? generated[0]?.batchId : undefined) || crypto.randomUUID();
      const prepared:Generated[]=[];for(let i=0;i<contents.length;i++){
      const item=contents[i];const temp=document.createElement("canvas");const pieceArt=kind==="prayer"?(arts[saintKey(item.saint)]||""):kind==="photo"?(backgrounds[(bgStart+indexes[i])%Math.max(1,backgrounds.length)]?.dataUrl||""):"";const result=await drawCreative(temp,item,brand,{art:pieceArt},aspect);
      if(result.error)throw new Error(`Imagen ${i+1}: ${result.error}`);
      const label=kind==="prayer"?`${item.saint} · ${item.intention}`:item.title;const index=indexes[i];
-     prepared.push({id:crypto.randomUUID(),index,label,artMissing:(kind==="prayer"||kind==="photo")&&!pieceArt,fileName:humanFile(kind==="prayer"?item.saint:item.title,index),dataUrl:result.dataUrl,sourceText:sourceTextFor(item),pageId,caption:rows[index]?.caption||""});
+     prepared.push({id:crypto.randomUUID(),batchId,index,label,artMissing:(kind==="prayer"||kind==="photo")&&!pieceArt,fileName:humanFile(kind==="prayer"?item.saint:item.title,index),dataUrl:result.dataUrl,sourceText:sourceTextFor(item),pageId,caption:rows[index]?.caption||""});
    }
      const next=only?[...generated.filter(g=>!indexes.includes(g.index)),...prepared].sort((a,b)=>a.index-b.index):prepared;setGenerated(next);
+     const saveHistory = (map?: Record<string, Review>) => {
+       try {
+         recordCreativeBatch(pageId, { id: batchId, createdAt: new Date().toISOString(), template: templateName, pieces: next.map(piece => {
+           const text = map && reviewOf(piece.sourceText, map);
+           const caption = map && reviewOf(captionFor(piece), map);
+           const blocked = piece.artMissing || (text && text.status !== "pass") || (caption && caption.status !== "pass");
+           return { id: piece.id, fileName: piece.fileName, state: blocked ? "Requiere corrección" : text ? "Aprobada" : "Pendiente de revisión", error: piece.artMissing ? "Falta la imagen de fondo o ilustración." : blocked ? text?.issues[0]?.message || caption?.issues[0]?.message : undefined };
+         }) });
+       } catch { setDraftStatus("No se pudo guardar el historial en este navegador."); }
+     };
+     saveHistory();
      // Revisa en cuanto se generan para marcar las filas antes de intentar programar.
      setBusy("review");
      const map=await reviewTexts([...next.map(g=>g.sourceText),...next.map(captionFor)]);
+     saveHistory(map);
      const flagged=next.filter(g=>reviewOf(g.sourceText,map)?.status!=="pass"||reviewOf(captionFor(g),map)&&reviewOf(captionFor(g),map)?.status!=="pass").length;
      if(flagged)setError(`${prepared.length} ${prepared.length===1?"imagen lista":"imágenes listas"}, pero Compliance marcó ${flagged}. Revisa los motivos en las filas marcadas en rojo.`);
      else setNotice(`${prepared.length} ${prepared.length===1?"creatividad lista":"creatividades listas"} y revisadas por Compliance.`);
@@ -187,11 +223,17 @@ export default function CreativeStudio({pages,pageId,onChoosePage,onSendToBulk,i
    try{const map=await reviewTexts([...generated.map(g=>g.sourceText),...generated.map(captionFor)]);
      const rejected=generated.flatMap(g=>{const n=g.index+1;const out:string[]=[];if(reviewOf(g.sourceText,map)?.status!=="pass")out.push(`#${n} texto`);const cap=reviewOf(captionFor(g),map);if(cap&&cap.status!=="pass")out.push(`#${n} caption`);return out;});
      if(rejected.length)throw new Error(`Compliance marcó ${rejected.length}: ${rejected.join(", ")}. Corrige esas filas (el motivo está en cada una) y vuelve a intentarlo.`);
-     onSendToBulk(generated.map(g=>({id:g.id,fileName:g.fileName,dataUrl:g.dataUrl,sourceText:g.sourceText,pageId:g.pageId,caption:captionFor(g)})));
+     for (const piece of generated) {
+       if (!piece.batchId) continue;
+       try { updateCreativePiece(pageId, piece.batchId, piece.id, { state: "Aprobada", error: undefined }); }
+       catch { setDraftStatus("No se pudo actualizar el historial en este navegador."); }
+     }
+     onSendToBulk(generated.map(g=>({id:g.id,batchId:g.batchId,fileName:g.fileName,dataUrl:g.dataUrl,sourceText:g.sourceText,pageId:g.pageId,caption:captionFor(g)})));
    }catch(e:any){setError(e?.message||"No se pudo revisar el contenido.")}finally{setBusy("")}
  }
+ const templateName = isHighlightKind(kind) ? HIGHLIGHT_TEMPLATES[kind].name : isEditorialKind(kind) ? EDITORIAL_TEMPLATES[kind].name : { prayer: "Oración de santo", minimal: "Texto minimalista", photo: "Oración con fondo" }[kind];
  const [width,height]=CREATIVE_DIMENSIONS[aspect];
- const titleLabel=isHighlightKind(kind)?"Referencia bíblica":"Título";
+ const titleLabel = kind === "verse" || isHighlightKind(kind) ? "Referencia bíblica" : "Título";
  const aspectOptions:Array<[CreativeAspect,string]>=[["1:1","Cuadrado · 1:1"],["4:5","Vertical · 4:5"],["9:16","Historia · 9:16"]];
  return <div className="studioPage">
    <div className="pageIntro"><div><span className="overline">ESTUDIO CREATIVO</span><h1>Estudio creativo</h1><p>Plantillas con la identidad fija de tu página: el texto y la marca se componen exactos y la ilustración con IA es opcional. Antes de programar, cada pieza pasa por la revisión de Meta.</p></div><span className="timezoneBadge"><Palette size={16}/> {width} × {height}</span></div>
@@ -209,10 +251,19 @@ export default function CreativeStudio({pages,pageId,onChoosePage,onSendToBulk,i
                <span className="studioOptionText"><strong>{template.name}</strong><small>{template.description}</small></span>
              </button>
            ))}
+           {Object.entries(EDITORIAL_TEMPLATES).map(([value, template]) => isEditorialKind(value) && (
+             <button type="button" key={value} className={kind === value ? "studioOption active" : "studioOption"}
+               aria-pressed={kind === value} disabled={!!busy}
+               onClick={() => { setKind(value); setGenerated([]); }}>
+               <span className="studioOptionIcon" style={{ background: template.background, color: template.ink }}><Type size={18}/></span>
+               <span className="studioOptionText"><strong>{template.name}</strong><small>{template.description}</small></span>
+             </button>
+           ))}
          </div>
          <label><span>Página de Facebook</span><select value={pageId} onChange={e=>onChoosePage(e.target.value)}><option value="">Selecciona una página</option>{pages.map(p=><option key={p.id} value={p.id}>{formatPageLabel(p)}</option>)}</select></label>
          <div className="fieldRow"><label><span>Nombre en la imagen</span><input value={brand.name} onChange={e=>updateBrand({name:e.target.value})} maxLength={80}/></label><label><span>@usuario <small>opcional</small></span><input value={brand.handle} placeholder="@tupagina" onChange={e=>updateBrand({handle:e.target.value})} maxLength={70}/></label></div>
          <div className="studioUploadRow">
+           {isEditorialKind(kind) && <label><span>Color de acento</span><input type="color" value={brand.accent} onChange={e => updateBrand({ accent: e.target.value })}/></label>}
            {isHighlightKind(kind)?<span className="studioHint">El nombre en la imagen sale abajo como marca de agua semitransparente.</span>:kind==="minimal"?<><input ref={avatarRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={e=>void pickImage(e,"avatar")}/><button className="uiBtn uiBtnSecondary" onClick={()=>avatarRef.current?.click()}><Upload size={16}/> {brand.avatar?"Cambiar avatar":"Subir avatar de la página"}</button>{brand.avatar&&<span className="studioUploadState"><Check size={14}/> Avatar cargado</span>}</>:<><input ref={logoRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={e=>void pickImage(e,"logo")}/><button className="uiBtn uiBtnSecondary" onClick={()=>logoRef.current?.click()}><Upload size={16}/> {brand.logo?"Cambiar logo":"Subir logo"}</button>{brand.logo?<span className="studioUploadState"><Check size={14}/> Logo cargado</span>:<span className="studioHint">Opcional</span>}</>}
          </div>
        </section>
@@ -220,8 +271,8 @@ export default function CreativeStudio({pages,pageId,onChoosePage,onSendToBulk,i
        <section className="studioCard">
          <div className="studioCardHead"><div><span className="studioStepLabel">Paso 2</span><h2>Contenido de la pieza</h2><p>Solo cambian estos campos entre publicaciones.</p></div></div>
          <div className="studioField"><span>Formato</span><div className="segmented studioSegmented" role="group" aria-label="Formato">{aspectOptions.map(([value,label])=><button type="button" key={value} className={aspect===value?"active":""} onClick={()=>{setAspect(value);setGenerated([])}}>{label}</button>)}</div></div>
-         {kind==="prayer"?<div className="fieldRow"><label><span>Santo o advocación</span><input value={content.saint} onChange={e=>{change({saint:e.target.value});setArt(artBySaint[saintKey(e.target.value)]||"")}}/></label><label><span>Intención</span><input value={content.intention} onChange={e=>change({intention:e.target.value})} placeholder="Por el trabajo y la bendición"/></label></div>:<label><span>{titleLabel}</span><input value={content.title} onChange={e=>change({title:e.target.value})}/></label>}
-         <label><span>{kind==="minimal"||isHighlightKind(kind)?"Texto principal":"Oración"}</span><textarea value={content.body} rows={7} onChange={e=>change({body:e.target.value})}/>{isHighlightKind(kind)&&<small>El primer párrafo sale subrayado. Deja una línea en blanco para agregar texto sin subrayar.</small>}</label>
+         {kind==="prayer"?<div className="fieldRow"><label><span>Santo o advocación</span><input value={content.saint} onChange={e=>{change({saint:e.target.value});setArt(artBySaint[saintKey(e.target.value)]||"")}}/></label><label><span>Intención</span><input value={content.intention} onChange={e=>change({intention:e.target.value})} placeholder="Por el trabajo y la bendición"/></label></div>:<label><span>{titleLabel} {isEditorialKind(kind) && <small>opcional</small>}</span><input value={content.title} onChange={e=>change({title:e.target.value})}/></label>}
+         <label><span>{kind==="prayer"||kind==="photo"?"Oración":"Texto principal"}</span><textarea value={content.body} rows={7} onChange={e=>change({body:e.target.value})}/>{isHighlightKind(kind)&&<small>El primer párrafo sale subrayado. Deja una línea en blanco para agregar texto sin subrayar.</small>}</label>
          {kind==="photo"&&<div className="studioSubsection">
            <div className="studioSubsectionHead"><strong>Fondos de la página</strong><span>Sube fotos tuyas o libres de derechos. Se reparten entre las piezas del lote y se guardan en este navegador por página.</span></div>
            <input ref={bgRef} type="file" accept="image/jpeg,image/png,image/webp" multiple hidden onChange={e=>void addBackgrounds(e)}/>
@@ -245,8 +296,10 @@ export default function CreativeStudio({pages,pageId,onChoosePage,onSendToBulk,i
          </div>}
        </section>
 
+       {pageId && <CreativeBatchHistory pageId={pageId}/> }
        <section className="studioCard">
          <div className="studioCardHead"><div><span className="studioStepLabel">Paso 3</span><h2>Preparar un lote</h2><p>Déjalo vacío para usar la pieza actual, o separa publicaciones con una línea de tres guiones (---).</p></div></div>
+         {draftStatus && <p className="studioHint" role="status">{draftStatus}</p>}
          <div className="studioImportBar">
            <input ref={sheetRef} type="file" accept=".xlsx,.csv,.tsv,text/csv" hidden onChange={e=>void importSheet(e)}/>
            <button type="button" className="uiBtn uiBtnSecondary" onClick={()=>sheetRef.current?.click()} disabled={!!busy}>{busy==="sheet"?<Loader2 size={16} className="spin"/>:<FileSpreadsheet size={16}/>} Importar Excel o CSV</button>
@@ -262,7 +315,7 @@ export default function CreativeStudio({pages,pageId,onChoosePage,onSendToBulk,i
              const suggestion=capBad&&capReview?.correctedText&&capReview.correctedText.trim()!==r.caption.trim()?capReview.correctedText.trim():"";
              return <li key={i} className={textBad||capBad?"flagged":dup?"repeated":""}>
              <span className="studioRowIndex">{i+1}</span>
-             <div className="studioRowFields"><input aria-label={`Título fila ${i+1}`} value={r.title} placeholder={kind==="prayer"?"Santo":"Título"} onChange={e=>updateRow(i,{title:e.target.value})}/><textarea aria-label={`Texto fila ${i+1}`} rows={Math.min(8,Math.max(3,r.body.split("\n").length))} value={r.body} onChange={e=>updateRow(i,{body:e.target.value})}/>
+             <div className="studioRowFields"><input aria-label={`Título fila ${i+1}`} value={r.title} placeholder={kind==="prayer"?"Santo":titleLabel} onChange={e=>updateRow(i,{title:e.target.value})}/><textarea aria-label={`Texto fila ${i+1}`} rows={Math.min(8,Math.max(3,r.body.split("\n").length))} value={r.body} onChange={e=>updateRow(i,{body:e.target.value})}/>
                <input aria-label={`Caption fila ${i+1}`} value={r.caption} placeholder="Caption para Facebook (opcional)" onChange={e=>updateRow(i,{caption:e.target.value})}/>
                {(dup||g?.stale||textReview||capReview)&&<div className="studioRowChecks">
                  {dup&&<span className="studioChip warn"><Copy size={12}/> {dup.row?`Repetida de la fila ${dup.row}`:`Ya programada el ${shortDate(dup.date||"")}`}</span>}

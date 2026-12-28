@@ -1,3 +1,4 @@
+import { ciApiKey, ciStructured, ciTextModel } from "@/lib/cheaperInference";
 import { NextRequest, NextResponse } from "next/server";
 import { getServerUser } from "@/lib/serverAuth";
 import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
@@ -6,7 +7,7 @@ import { lexicalSimilarity } from "@/lib/learningAgent";
 import { localComplianceReview, sanitizeEngagementBait } from "@/lib/metaCompliance";
 
 function outputText(data: any) {
-  return data?.output_text || data?.output?.flatMap((o: any) => o.content || []).find((c: any) => c.type === "output_text")?.text || "";
+  return data?.choices?.[0]?.message?.content || "";
 }
 
 function compactExample(text: unknown, max = 260) {
@@ -24,9 +25,9 @@ export async function POST(request: NextRequest) {
   const exploration = Math.max(0, Math.min(100, Number(body.exploration ?? 55)));
   const imageFormat = body.format === "image";
   const chosenExamples: string[] = (Array.isArray(body.examples) ? body.examples : []).map((x: unknown) => String(x || "").trim()).filter(Boolean).slice(0, 12);
-  const apiKey = process.env.OPENAI_API_KEY;
-  if (!apiKey) return NextResponse.json({ error: "Falta OPENAI_API_KEY." }, { status: 500 });
-  const model = process.env.OPENAI_MODEL || "gpt-5-mini";
+  const apiKey = ciApiKey();
+  if (!apiKey) return NextResponse.json({ error: "Falta CHEAPERINFERENCE_API_KEY." }, { status: 500 });
+  const model = ciTextModel();
   const db = getSupabaseAdmin();
 
   try {
@@ -111,17 +112,7 @@ export async function POST(request: NextRequest) {
 
     const prompt = `Eres el Learning Agent editorial de Efímero. Genera ${count} copys ORIGINALES para Facebook.\n\nOBJETIVO:\n${objective}\n${category ? `Categoría solicitada: ${category}` : "Categoría: elige la más adecuada según los patrones."}\nNivel de exploración: ${exploration}/100. ${explorationInstruction}\n${formatInstruction}\n\nJERARQUÍA DE CONOCIMIENTO:\n1) La voz y los ejemplos PROPIOS de Efímero mandan sobre cualquier fuente externa.\n2) Los patrones EXTERNOS solo sirven para abstraer estructuras, hooks y mecanismos.\n3) Introduce novedad; no conviertas el resultado en una paráfrasis.\n\nPATRONES EXTERNOS APRENDIDOS (NO son textos para copiar):\n${patternContext}\n\nPUBLICACIONES EXTERNAS CON MÁS INTERACCIÓN (solo para captar tono, longitud y emoción; PROHIBIDO copiarlas, parafrasearlas o reutilizar sus remates):\n${winnerContext}\n\nMEMORIA PROPIA / RAG DE EFÍMERO:\n${ownContext}\n\nREGLAS OBLIGATORIAS:\n- No copies frases distintivas, metáforas, secuencias de palabras ni cierres de páginas externas.\n- No menciones las páginas fuente.\n- Español natural de México.\n- No engagement bait: nada de pedir comentar, compartir, reaccionar, etiquetar, seguir o dar like.\n- Una pregunta natural sí es válida si el contenido funciona sin pedir interacción.\n- No clickbait ni promesas de viralidad.\n- Evita que todas las salidas usen la misma apertura.\n- Cada copy debe sostenerse por sí mismo.\n\nPara cada copy devuelve además una razón breve que explique qué patrón abstracto usó y qué cambió para mantener originalidad.`;
 
-    const response = await fetch("https://api.openai.com/v1/responses", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model,
-        input: prompt,
-        text: {
-          format: {
-            type: "json_schema",
-            name: "learning_agent_generation",
-            schema: {
+    const response = await ciStructured(model, prompt, {
               type: "object",
               additionalProperties: false,
               properties: {
@@ -143,12 +134,7 @@ export async function POST(request: NextRequest) {
                 },
               },
               required: ["items"],
-            },
-          },
-        },
-      }),
-      cache: "no-store",
-    });
+            });
     if (!response.ok) throw new Error(await response.text());
     const data = await response.json();
     const parsed = JSON.parse(outputText(data) || "{}");

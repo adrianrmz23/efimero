@@ -21,7 +21,7 @@ export async function GET() {
             id: p.page_id,
             name: p.page_name,
             category: p.category || undefined,
-            picture: p.picture_url ? { data: { url: p.picture_url } } : undefined,
+            picture: { data: { url: `/api/meta/pages/${encodeURIComponent(p.page_id)}/picture` } },
             tasks: p.tasks || [],
             fan_count: typeof p.fan_count === "number" ? p.fan_count : undefined,
             followers_count: typeof p.followers_count === "number" ? p.followers_count : undefined,
