@@ -70,7 +70,7 @@ function mix(hex: string, target: number, amount: number) {
 }
 async function ensureSerif() {
   if (typeof document === "undefined" || !document.fonts) return;
-  try { await Promise.all(["400", "700"].map(weight => document.fonts.load(`${weight} 48px "Source Serif 4"`))); } catch { /* Usa la fuente de respaldo. */ }
+  try { await Promise.all([...["400", "700"].map(weight => document.fonts.load(`${weight} 48px "Source Serif 4"`)), document.fonts.load("400 48px Inter")]); } catch { /* Usa la fuente de respaldo. */ }
 }
 
 function drawPen(ctx: CanvasRenderingContext2D, w: number, x: number, y: number, tip: string, body: string) {
@@ -304,17 +304,21 @@ export async function drawHighlight(ctx: CanvasRenderingContext2D, w: number, h:
   // 6. Marca de agua tenue y grano de papel (determinista: la misma pieza siempre sale igual).
   const mark = watermark.trim();
   if (mark) {
-    let size = w * .046;
-    ctx.font = `400 ${size}px ${serif}`;
+    const x = w / 2, y = h * .93, font = (size: number) => `400 ${size}px Inter, "Segoe UI", "Helvetica Neue", Arial, sans-serif`;
+    let size = w * .021;
+    ctx.font = font(size);
     const width = ctx.measureText(mark).width;
-    if (width > w * .7) { size *= w * .7 / width; ctx.font = `400 ${size}px ${serif}`; }
+    if (width > w * .6) { size *= w * .6 / width; ctx.font = font(size); }
+    // Tono según el papel que queda debajo: claro sobre sombra, oscuro sobre luz.
+    const { data } = ctx.getImageData(Math.round(x - w * .06), Math.round(y - w * .015), Math.round(w * .12), Math.round(w * .03));
+    let light = 0;
+    for (let i = 0; i < data.length; i += 4) light += data[i] * .299 + data[i + 1] * .587 + data[i + 2] * .114;
     ctx.save();
-    ctx.translate(w / 2, h * .915);
+    ctx.translate(x, y);
     ctx.rotate(TILT);
     ctx.textAlign = "center";
-    ctx.shadowColor = `rgba(${theme.shade},.55)`;
-    ctx.shadowBlur = w * .012;
-    ctx.fillStyle = "rgba(255,255,255,.58)";
+    ctx.globalAlpha = .38;
+    ctx.fillStyle = light / (data.length / 4) > 135 ? theme.ink : "#ffffff";
     ctx.fillText(mark, 0, 0);
     ctx.restore();
   }
